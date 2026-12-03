@@ -74,6 +74,30 @@ class LowBatteryTest(unittest.TestCase):
         self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
 
 
+class UnknownStatusByteTest(unittest.TestCase):
+    def setUp(self):
+        drv.state = drv.UPSState()
+        drv.unknown_status_bytes.clear()
+        self.debouncer = drv.StatusDebouncer()
+        self.report = stream_report(mode=0x29)
+
+    def test_warning_carries_the_byte_and_the_whole_report(self):
+        with self.assertLogs(level="WARNING") as logs:
+            drv.process_report(self.report, self.debouncer)
+        self.assertIn("0x29", logs.output[0])
+        self.assertIn(self.report.hex(), logs.output[0])
+
+    def test_each_unknown_value_is_only_warned_about_once(self):
+        with self.assertLogs(level="WARNING"):
+            drv.process_report(self.report, self.debouncer)
+        with self.assertNoLogs(level="WARNING"):
+            drv.process_report(self.report, self.debouncer)
+
+    def test_known_status_bytes_do_not_warn(self):
+        with self.assertNoLogs(level="WARNING"):
+            drv.process_report(stream_report(mode=OB), self.debouncer)
+
+
 class ReadReportsTest(unittest.TestCase):
     def setUp(self):
         self.r, self.w = os.pipe()

@@ -437,6 +437,9 @@ def publish(updates):
     logging.debug(f"Updated: {updates}")
 
 
+unknown_status_bytes = set()   # byte[7] values already warned about
+
+
 def process_report(data, debouncer):
     """Decode one stream report and publish it."""
     updates = decode_stream_report(data)
@@ -448,6 +451,10 @@ def process_report(data, debouncer):
             low = int(state.vars["battery.charge.low"])
         updates["ups.status"] = debouncer.update(
             updates["ups.status"], low_battery=charge is not None and int(charge) <= low)
+    elif data[7] not in unknown_status_bytes:
+        unknown_status_bytes.add(data[7])
+        logging.warning(f"Unknown status byte 0x{data[7]:02X} — ups.status not updated. "
+                        f"Report: {data.hex()}")
     publish(updates)
     state.mark_report_seen()
 
