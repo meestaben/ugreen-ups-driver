@@ -36,7 +36,7 @@ TrueNAS NUT normally claims the device via `usbfs` (libusb). To use `hidraw` ins
 
 ## HID Report Byte Map (V3.3 firmware)
 
-Everything in this section comes from three sources on one unit: a capture across a mains outage in March 2026, an hour on mains plus a deliberate five-minute mains cut in December 2026 (`tests/fixtures/` holds an excerpt), and the device's HID report descriptor. **Confirmed** means it holds across those captures, including the transitions. **Provisional** means it is published on behaviour and plausible values alone. **Unknown** means the bytes vary but have not been decoded.
+Everything in this section comes from captures on one unit and the device's HID report descriptor. The captures are a mains outage in March 2026 and, in December 2026, an hour on mains, a deliberate five-minute mains cut with the recharge that followed, and a rundown from 100% to 40% that ended in an automatic shutdown (`tests/fixtures/` holds excerpts of each). **Confirmed** means it holds across those captures, including the transitions. **Provisional** means it is published on behaviour and plausible values alone. **Unknown** means the bytes vary but have not been decoded.
 
 **Device note:** The US3000 is a DC-only UPS. Input is 12V/19V/20V DC from a power brick. On mains the input is passed through to the output; on battery the output is regulated to 12V.
 
@@ -44,7 +44,7 @@ Everything in this section comes from three sources on one unit: a capture acros
 
 64 bytes including the report ID, sent once a second (3,600 reports in 3,600 seconds, none missed). All multi-byte fields are big-endian. The layout is the same in every mode.
 
-**`byte[7]` is the status byte.** Only these three values have been seen in about 4,300 reports, including the seconds around each transition:
+**`byte[7]` is the status byte.** Only these three values have been seen in about 7,800 reports, including the seconds around each transition:
 
 | `byte[7]` | Mode | NUT `ups.status` |
 |-----------|------|-----------------|
@@ -84,7 +84,7 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 |--------------|-----|-------|
 | `ups.realpower` | output voltage × output current | Watts |
 | `ups.load` | `ups.realpower` ÷ 120W | 120W is the rated output on the device label, published as `ups.realpower.nominal` |
-| `battery.runtime` | charge × 26.5Wh ÷ `ups.realpower` | Seconds at the present load; on mains it answers "if the mains failed now". 26.5Wh is the lower of two discharges measured at 43-47W (26.5 and 27.1Wh per 100% of charge), about 60% of the 43.2Wh nameplate. Not checked below 68% charge or at lighter loads |
+| `battery.runtime` | charge × 26.5Wh ÷ `ups.realpower` | Seconds at the present load; on mains it answers "if the mains failed now". Three discharges at 43-47W delivered 26.1, 26.5 and 27.1Wh per 100% of charge, about 60% of the 43.2Wh nameplate. In the longest, the estimate at the start predicted the time to reach 40% to within 2%. The charge percentage does not fall evenly, so at any moment the estimate can be about 9% out. Not checked below 40% charge or at lighter loads |
 
 ### Feature Reports
 
@@ -108,7 +108,9 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 ### Observed behaviour
 
 - **Standby drain.** On mains with a full battery the charge drifts down about 2% an hour with nothing flowing in. The threshold at which it tops up has not been captured.
-- **Discharge rate.** About 21-22 seconds per 1% of charge at a 43-47W load.
+- **Discharge rate.** About 21 seconds per 1% of charge at a 45W load on average: 100% to 40% took 21 minutes. The rate varies across the range, from 19 seconds per 1% near the top and around 45% to 23 in between. At 40% the battery was at 14.19V with the cells within 12mV of each other.
+- **Shutdown and restart.** With the threshold at 40%, upsmon began the shutdown three seconds after the driver raised `OB LB`, and the system journal stopped six seconds after that (other services had been stopped beforehand, so a busy system will take longer). After the power button was pressed, the driver and NUT were running again about a minute into the boot with no intervention.
+- **Temperatures over a discharge.** The battery reading rose 8 degrees (29 to 37) across the 21 minutes and the board reading 3 (37 to 40).
 - **Charging.** After a cut the UPS goes straight to `OL CHRG` and charges at a constant 0.71A until it stops at 100%; recovering 19% took 33 minutes. The charge percentage climbs unevenly (about 37 seconds per 1% up to 90%, far slower above) although the current does not change.
 - **On battery the pack supplies more than the output delivers.** In both discharges 76-79% of the power leaving the battery reached the NAS (in December, 3.8A at 15.6V, 59W, for 47W out). This is part of why the usable energy is well under the nameplate figure.
 
@@ -326,11 +328,11 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 
 ## Pending / Known Issues
 
-1. **Runtime estimate is calibrated on one unit** - the 26.5Wh figure behind `battery.runtime` comes from two partial discharges at 43-47W. It has not been checked below 68% charge, at lighter loads, or on a second unit.
-2. **Behaviour near empty is unknown** - no capture goes below 68% charge, so the device's own low-battery flag (feature report `0x01`, threshold 20%) and whatever the UPS does as it runs out have never been observed. The driver's `OB LB` comes from the charge level alone.
-3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
+1. **Runtime estimate is calibrated on one unit** - the 26.5Wh figure behind `battery.runtime` comes from three discharges at 43-47W. It has not been checked below 40% charge, at lighter loads, or on a second unit.
+2. **Behaviour below 40% is unknown** - no capture goes lower, so the device's own low-battery flag (threshold 20%) and whatever the UPS does as it runs out have never been observed. The driver's `OB LB` comes from the charge level alone, and its default threshold of 30% is 10% below anything tested.
+3. **After a UPS-triggered shutdown the NAS stays off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. In the December 2026 rundown it had to be started with its power button.
 4. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
-5. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values. With a fan on the unit and the load steady at 45W, both fell below their resting values within 20 minutes (battery 32 -> 29, board 40 -> 37, against 30-31 and 39 at rest). The recovery after the fan stopped was not recorded, neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
+5. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values. With a fan on the unit and the load steady at 45W, both fell below their resting values within 20 minutes (battery 32 -> 29, board 40 -> 37, against 30-31 and 39 at rest), and over a 21-minute discharge the battery reading rose 8 degrees and the board reading 3. The recovery after the fan stopped was not recorded, neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
 6. **Undecoded bytes** - `[8-13]`, `[26]`, `[44]` in the table above.
 7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
