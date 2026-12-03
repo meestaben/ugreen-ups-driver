@@ -40,9 +40,9 @@ byte[7] — status. Only three values have ever been seen:
     0x21 = OB           on battery (mains lost)
 
 Published:
-    [16-17]  u16 mV     input.voltage          (~18.9V on mains; withdrawn on
-                                                battery, where it shows the dead
-                                                input rail discharging to ~0.39V)
+    [16-17]  u16 mV     input.voltage          (~18.9V on mains; on battery it
+                                                shows the dead input rail
+                                                discharging to ~0.39V)
     [18-19]  u16 mV     output.voltage         (18.8V on mains, passed through;
                                                 12.0V on battery)
     [22-23]  u16 mV     battery.voltage        (~16.4V full, 4S Li-ion)
@@ -325,10 +325,12 @@ def decode_stream_report(data):
     # -------------------------------------------------------------------------
 
     # input.voltage: [16-17] BE u16 mV, the DC input from the power brick
-    # (~18.9V). After mains is lost this field shows the dead input rail
-    # discharging (14V -> 0.4V within a minute), so it is published on mains only.
+    # (~18.9V). After mains is lost it shows the dead input rail discharging
+    # (14V -> 0.4V within a minute). That is published as it is, not withdrawn:
+    # dummy-ups in NUT 2.8.0 keeps the last value of a variable that
+    # disappears, so withdrawing it would leave 18.9V showing through an outage.
     in_mv = (data[16] << 8) | data[17]
-    if mode in (0x26, 0x36) and 8000 < in_mv < 25000:
+    if in_mv < 25000:
         updates["input.voltage"] = f"{in_mv / 1000.0:.3f}"
     else:
         updates["input.voltage"] = None

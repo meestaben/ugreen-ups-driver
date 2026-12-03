@@ -31,16 +31,17 @@ class DecodeStreamReportTest(unittest.TestCase):
         got = drv.decode_stream_report(stream_report(mode=0x26, input_mv=18892))
         self.assertEqual(got["input.voltage"], "18.892")
 
-    def test_input_voltage_is_withdrawn_on_battery(self):
-        # After a cut the field shows the dead input rail discharging, e.g. 393 mV
-        for input_mv in (14223, 393):
+    def test_input_voltage_keeps_reporting_on_battery(self):
+        # dummy-ups (NUT 2.8.0) keeps the last value of a variable that is
+        # withdrawn, so a dead input must be reported as a low voltage, not
+        # removed: otherwise NUT goes on showing 18.9V through an outage.
+        for input_mv, want in [(14223, "14.223"), (393, "0.393"), (0, "0.000")]:
             with self.subTest(input_mv=input_mv):
                 got = drv.decode_stream_report(stream_report(mode=0x21, input_mv=input_mv, output_mv=12000))
-                self.assertIn("input.voltage", got)
-                self.assertIsNone(got["input.voltage"])
+                self.assertEqual(got["input.voltage"], want)
 
     def test_implausible_voltages_are_withdrawn(self):
-        got = drv.decode_stream_report(stream_report(mode=0x26, input_mv=300, output_mv=65000))
+        got = drv.decode_stream_report(stream_report(mode=0x26, input_mv=40000, output_mv=65000))
         self.assertIsNone(got["input.voltage"])
         self.assertIsNone(got["output.voltage"])
 

@@ -16,9 +16,10 @@ class RealPacketVoltageTest(unittest.TestCase):
         got = decoded(MAINS)
         self.assertEqual((got["input.voltage"], got["output.voltage"]), ("18.892", "18.796"))
 
-    def test_on_battery_no_input_and_regulated_output(self):
+    def test_on_battery_collapsing_input_and_regulated_output(self):
         got = decoded(BATTERY)
-        self.assertEqual((got["input.voltage"], got["output.voltage"]), (None, "12.000"))
+        # 30 seconds after the cut the dead input rail had sagged to 1.096V
+        self.assertEqual((got["input.voltage"], got["output.voltage"]), ("1.096", "12.000"))
 
     def test_while_charging_input_and_passed_through_output(self):
         got = decoded(CHARGING)

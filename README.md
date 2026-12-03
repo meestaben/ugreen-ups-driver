@@ -54,7 +54,7 @@ Everything in this section comes from three sources on one unit: a capture acros
 | Bytes | Decode | Published as | Status |
 |-------|--------|--------------|--------|
 | `[8-13]` | flags | not published - further state bits: `[8]` is `0x70`/`0x71` on mains and `0x00` on battery, `[12]` is `0x60` on mains and `0x20` while charging | Unknown |
-| `[16-17]` | u16 mV | `input.voltage` on mains (~18.9V). After a cut it shows the input rail discharging (14.2V, 10.0V, 6.5V ... 0.39V), so it is withdrawn on battery | Confirmed |
+| `[16-17]` | u16 mV | `input.voltage` (~18.9V on mains). After a cut it shows the input rail discharging (14.2V, 10.0V, 6.5V ... 0.39V), and that is what is published | Confirmed |
 | `[18-19]` | u16 mV | `output.voltage` - 18.8V on mains (passed through), 12.0V on battery | Confirmed |
 | `[20-21]` | u16 mA | not published - the output current again on mains, at a scale about 25% higher (`1.257 x [24-25] - 24mA` over 3,600 samples); ~39 on battery | Confirmed, not used |
 | `[22-23]` | u16 mV | `battery.voltage` (~16.4V full, 4S Li-ion) | Confirmed |
@@ -120,7 +120,7 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 - NUT protocol on configurable port (default `3494`)
 - Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for VID `2B89`
 - Every stream report is processed as it arrives (about one a second); feature reports polled every 10s
-- A reading that is absent or fails its range check is withdrawn, not left at its last value (e.g. `input.voltage` on battery)
+- A reading that fails its range check is withdrawn, not left at its last value. `dummy-ups` in NUT 2.8.0 keeps serving the last value of a withdrawn variable until it restarts, so the driver publishes a real reading wherever it has one (for example `input.voltage` falls to about 0.4V on battery; it is not removed)
 - Read-only: the driver only ever issues read requests to the UPS
 - Status transitions debounced: 3 consecutive matching reads before publishing
 - Device loss (USB unplug, read error) closes the device and reconnects every 5 s, re-detecting the hidraw node each time
@@ -273,7 +273,7 @@ ups.realpower.nominal: 120
 ups.status: OL
 ```
 
-On battery `input.voltage` is absent, `output.voltage` reads about 12.000 and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
+On battery `input.voltage` falls to about 0.4, `output.voltage` reads about 12.000 and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
 
 ---
 
