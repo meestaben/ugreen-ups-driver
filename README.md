@@ -2,7 +2,7 @@
 
 Pure Python NUT driver for the UGREEN US3000 UPS on TrueNAS SCALE (tested on DXP4800 Plus). The built-in `usbhid-ups` driver only reports on/battery status for this device; this driver exposes battery voltage, cell voltages, charge %, runtime, load, and input/output voltages.
 
-The US3000 uses vendor-defined HID page `0xFF00`, report `0x71`, rather than standard HID Power Device pages. The driver reads `/dev/hidrawN` directly via `HIDIOCGFEATURE` ioctl and interrupt stream, decodes the proprietary byte map, and serves NUT protocol on a secondary port (default 3494). TrueNAS NUT is configured with `dummy-ups` pointing at `localhost:3494`.
+The US3000 does present standard HID Power Device reports, but most of them are placeholders (see the feature report table below). Its real measurements are in a vendor-defined report, `0x71` on HID page `0xFF00`, which it sends once a second. The driver reads `/dev/hidrawN` directly via `HIDIOCGFEATURE` ioctl and interrupt stream, decodes the proprietary byte map, and serves NUT protocol on a secondary port (default 3494). TrueNAS NUT is configured with `dummy-ups` pointing at `localhost:3494`.
 
 USB: VID `2b89` PID `ffff`. Tested with firmware **V3.3** only.
 
@@ -35,75 +35,80 @@ TrueNAS NUT normally claims the device via `usbfs` (libusb). To use `hidraw` ins
 
 ## HID Report Byte Map (V3.3 firmware)
 
+Everything in this section comes from three sources on one unit: a capture across a mains outage in March 2026, an hour on mains plus a deliberate five-minute mains cut in December 2026 (`tests/fixtures/` holds an excerpt), and the device's HID report descriptor. **Confirmed** means it holds across those captures, including the transitions. **Unknown** means the bytes vary but have not been decoded.
+
+**Device note:** The US3000 is a DC-only UPS. Input is 12V/19V/20V DC from a power brick. On mains the input is passed through to the output; on battery the output is regulated to 12V.
+
 ### Stream Report `0x71`
 
-**`byte[7]` appears to be the authoritative status byte:**
+64 bytes including the report ID, sent once a second (3,600 reports in 3,600 seconds, none missed). All multi-byte fields are big-endian. The layout is the same in every mode.
+
+**`byte[7]` is the status byte.** Only these three values have been seen in about 4,300 reports, including the seconds around each transition:
 
 | `byte[7]` | Mode | NUT `ups.status` |
 |-----------|------|-----------------|
-| `0x26` | On mains, battery full | `OL` |
+| `0x26` | On mains, not charging | `OL` |
 | `0x36` | On mains, battery charging | `OL CHRG` |
 | `0x21` | On battery (mains lost) | `OB` |
 
-**Device note:** The US3000 is a DC-only UPS - input is 12V/19V/20V DC from a power brick; output is 12V DC to the NAS.
+| Bytes | Decode | Published as | Status |
+|-------|--------|--------------|--------|
+| `[8-13]` | flags | not published - further state bits: `[8]` is `0x70`/`0x71` on mains and `0x00` on battery, `[12]` is `0x60` on mains and `0x20` while charging | Unknown |
+| `[16-17]` | u16 mV | `input.voltage` on mains (~18.9V). After a cut it shows the input rail discharging (14.2V, 10.0V, 6.5V ... 0.39V), so it is withdrawn on battery | Confirmed |
+| `[18-19]` | u16 mV | `output.voltage` - 18.8V on mains (passed through), 12.0V on battery | Confirmed |
+| `[20-21]` | u16 mA | not published - the output current again on mains, at a scale about 25% higher (`1.257 x [24-25] - 24mA` over 3,600 samples); ~39 on battery | Confirmed, not used |
+| `[22-23]` | u16 mV | `battery.voltage` (~16.4V full, 4S Li-ion) | Confirmed |
+| `[24-25]` | u16 mA | `output.current`. Output voltage x this is `ups.realpower`; across the December cut it read 45.5W in the minute before and 45.6W in the minute after | Confirmed |
+| `[26]`, `[27]` | bytes | not published - `[26]` climbs 32 -> 36 during a discharge and falls back; `[27]` stays at 38-40. Possibly temperatures | Unknown |
+| `[28]` | byte, W | not published - the firmware's own load figure in watts. On battery it equals output voltage x `[24-25]`; on mains it uses `[20-21]`, so it reads about 25% high and jumps at a cut | Confirmed, not used |
+| `[29-30]` | u16 | not published - 8-17 on mains when not charging, about 710 while charging, 0 on battery. Looks like charge current; the unit is not established | Unknown |
+| `[31-32]` | u16 mA | not published - 0 on mains; on battery a second reading of the discharge current, within 3% of `[24-25]` | Confirmed, not used |
+| `[33-34]` | u16 mV | not published - battery voltage again, about 95mV above `[22-23]` | Confirmed, not used |
+| `[35-36]` ... `[41-42]` | u16 mV each | `battery.cell.1.voltage` ... `battery.cell.4.voltage` (~4.10V full) | Confirmed |
+| `[43]` | byte % | `battery.charge` - matches feature report `0x06` at every sample | Confirmed |
+| `[44]` | byte | not published - always 100 | Unknown |
+| `[45]`, `[46]` | bytes | not published - `[45]` drifts 29 -> 34 through a discharge and recharge; `[46]` is 48-49 and rises to 53 while charging. Possibly temperatures | Unknown |
 
-Confidence key: **PROBABLE** = verified from OL<->OB transition capture; **PLAUSIBLE** = value in expected range but not cross-verified; **ASSUMED** = extrapolated from another mode, not directly captured.
+Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the 16-bit fields `[29-30]` and `[31-32]`.
 
-#### All modes - fields present regardless of mode
-| Bytes | Decode | NUT Variable | Confidence |
-|-------|--------|--------------|------------|
-| `[22-23]` | BE u16 ÷ 1000 V | `battery.voltage` (~16.4V full, 4S Li-ion) | PROBABLE |
-| `[28]` | unknown | not published - oscillates ~23<->55 on ~15 min cycle; likely charger state, not temperature | UNKNOWN |
-| `[35-36]` | BE u16 ÷ 1000 V | `battery.cell.1.voltage` (~4.108V full) | PROBABLE |
-| `[37-38]` | BE u16 ÷ 1000 V | `battery.cell.2.voltage` | PROBABLE |
-| `[39-40]` | BE u16 ÷ 1000 V | `battery.cell.3.voltage` | PROBABLE |
-| `[41-42]` | BE u16 ÷ 1000 V | `battery.cell.4.voltage` | PROBABLE |
-| `[43]` | raw byte % | `battery.charge` | PROBABLE |
-| `[45]` | unknown | not published - raw ~29-34; suspected ambient sensor but no variation confirmed | UNKNOWN |
-| `[46]` | unknown | not published - raw constant ~49; no variation observed | UNKNOWN |
+Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4× SunPower INR18650-3000 NMC in series). `battery.voltage.nominal` = `14` (3.6V/cell × 4). The UGREEN "12000 mAh" figure is the sum of all four individual cell capacities.
 
-Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4× SunPower INR18650-3000 NMC in series). `battery.voltage.nominal` = `14` (3.6V/cell × 4). `battery.capacity` = **43 Wh** (3000 mAh × 14.4V). The UGREEN "12000 mAh" figure is the sum of all four individual cell capacities.
+### Computed values
 
-**`[18-19]`** measures different physical nodes per mode: OL = power brick input, OB = regulated 12V output to NAS. Published as different NUT variables accordingly.
-
-#### OL mode (`0x26`) additional fields
-| Bytes | Decode | NUT Variable | Confidence |
-|-------|--------|--------------|------------|
-| `[16-17]` | BE u16 ÷ 1000 V | not published - DC input voltage ~18.89V, second measurement point ~90-100mV above `[18-19]` | PROBABLE |
-| `[18-19]` | BE u16 ÷ 1000 V | `input.voltage` (~18.8V DC from 19V power brick under load) | PROBABLE |
-| `[24-25]` | BE u16 ÷ 1000 A | `input.current` (~2.3A; 19V × 2.3A ≈ 43W ≈ NAS load) | PLAUSIBLE |
-| `[30]` | raw byte % | `ups.load` (~11-15% idle) | PLAUSIBLE |
-
-#### OL CHRG mode (`0x36`) additional fields
-| Bytes | Decode | NUT Variable | Confidence |
-|-------|--------|--------------|------------|
-| `[16-17]` | BE u16 ÷ 1000 V | not published - DC input voltage ~18.87V (same meaning as OL; previously misidentified as `battery.runtime`) | PROBABLE |
-| `[18-19]` | BE u16 ÷ 1000 V | `input.voltage` | ASSUMED |
-| `[24-25]` | BE u16 ÷ 1000 A | `input.current` | ASSUMED |
-| `[29-30]` | BE u16 mA | not published - charge current (~710 mA active charge; `[29-30]` as pair) | PLAUSIBLE |
-| `[30]` | raw byte % | `ups.load` (when `[29]=0`; range check 0-100 rejects the OL_CHRG value of ~196 in `[30]`) | PROBABLE (OL); UNKNOWN (OL_CHRG) |
-
-#### OB mode (`0x21`) additional fields
-| Bytes | Decode | NUT Variable | Confidence |
-|-------|--------|--------------|------------|
-| `[16-17]` | BE u16 seconds | `battery.runtime` (BMS estimate; starts high ~11000s then rapidly converges; settled value observed ~383-390s after 12 min discharge) | PROBABLE |
-| `[18-19]` | BE u16 ÷ 1000 V | `output.voltage` (~12.0V DC regulated output to NAS) | PROBABLE |
-| `[24-25]` | BE u16 ÷ 1000 A | `battery.current` (discharge, ~3.5-3.7A) | PLAUSIBLE |
-| `[31]` | raw byte % | `ups.load` (~14% at idle NAS; field shifts from `[30]` in other modes) | PROBABLE |
+| NUT variable | How | Notes |
+|--------------|-----|-------|
+| `ups.realpower` | output voltage × output current | Watts |
+| `ups.load` | `ups.realpower` ÷ 120W | 120W is the rated output on the device label, published as `ups.realpower.nominal` |
+| `battery.runtime` | charge × 26.5Wh ÷ `ups.realpower` | Seconds at the present load; on mains it answers "if the mains failed now". 26.5Wh is the lower of two discharges measured at 43-47W (26.5 and 27.1Wh per 100% of charge), about 60% of the 43.2Wh nameplate. Not checked below 68% charge or at lighter loads |
 
 ### Feature Reports
-| Report | Bytes | NUT Variable | Notes |
-|--------|-------|--------------|-------|
-| `0x01` | - | `ups.alarm` | PresentStatus register; bit 7 = NeedReplacement → published as `"REPLACE BATTERY"` when set |
-| `0x06` | `[1]` 0-100% | `battery.charge` | BMS SOC - fallback/cross-check alongside stream `[43]` |
-| `0x06` | `[2-5]` LE u32 | `battery.runtime` | RunTimeToEmpty in seconds; `0xFFFFFFFF` = N/A (on mains); may lag stream `[16-17]` after mains loss |
-| `0x09` | - | not used | DelayBeforeShutdown - returns `0xFFFFFFFF` when no shutdown scheduled; previously misidentified as RunTimeToEmpty |
-| `0x13` | `[1-2]` LE u16 | not used | DesignCapacity - encoding unknown (raw × 4 ≈ 1056 Wh, ~24× actual); `battery.capacity` hardcoded to **43 Wh** from teardown |
-| `0x22` | - | not used | Vendor-specific FF.004d; value 20 = RemainingCapacityLimit threshold |
+
+Meanings are from the HID report descriptor. The driver reads `0x01` and `0x06`; `--capture` also records `0x03`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18`. It never writes to the device.
+
+| Report | Field | Observed | Use |
+|--------|-------|----------|-----|
+| `0x01` | PresentStatus. Byte 1 bits: 0 ACPresent, 1 BelowRemainingCapacityLimit, 2 Charging, 3 CommunicationLost, 4 Discharging, 5 Good, 6 InternalFailure, 7 NeedReplacement. Byte 2 Overload, byte 3 ShutdownImminent | `0x31` on mains, `0x30` on battery, `0x35` charging. ACPresent and Charging are live and agree with stream `byte[7]`. Discharging is always set. The below-limit bit has never been seen set (lowest charge captured: 68%) | Bit 7 only, as `ups.alarm` = `"REPLACE BATTERY"` |
+| `0x06` | `[1]` RemainingCapacity %; `[2-5]` RunTimeToEmpty, LE u32 seconds | Charge matches stream `[43]`. Runtime is 65535 on mains and exactly 9 × charge on battery, whatever the load | Charge only |
+| `0x07` | `[6]` PercentLoad | Always 1 | Not used |
+| `0x08` | RemainingCapacityLimit | 20 | Not used |
+| `0x0C` | Capacity information (CapacityMode, DesignCapacity, FullChargeCapacity as single bytes) | not captured | Not used |
+| `0x0E` | Output voltage, whole volts | 19 on mains, 12 on battery | Not used |
+| `0x11` | Input voltage, whole volts | 20 on mains, 0 on battery | Not used |
+| `0x13` | HighVoltageTransfer | 264 - an AC mains threshold left over in the descriptor. Earlier notes took it for battery capacity | Not used |
+| `0x03`, `0x18` | Vendor-specific | All zero | Not used |
+| `0x09`, `0x0A`, `0xEE`, `0x1F`, `0x99` | Shutdown, startup and reboot delays, beeper control, battery test | Writable controls; never read or written | Not used |
+
+A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these standard reports, so it gets status and charge but a load of 1%, voltages in whole volts and no usable runtime.
+
+### Observed behaviour
+
+- **Standby drain.** On mains with a full battery the charge drifts down about 2% an hour with nothing flowing in. The threshold at which it tops up has not been captured.
+- **Discharge rate.** About 21-22 seconds per 1% of charge at a 43-47W load.
+- **Charging.** After a cut the UPS goes straight to `OL CHRG`; `[29-30]` reads about 710 throughout.
 
 ### Notes
 - `ups.status` debounce: 3 consecutive matching reads (~3s) required before publishing a change
-- Low battery: the stream has no known low-battery flag, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 40, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode.
+- Low battery: no low-battery flag has been identified in the stream, and the one in feature report `0x01` has never been observed, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 40, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode.
 - `battery.cell.*.voltage` are non-standard NUT variables; published for cell balance monitoring
 
 ---
@@ -115,7 +120,8 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 - NUT protocol on configurable port (default `3494`)
 - Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for VID `2B89`
 - Every stream report is processed as it arrives (about one a second); feature reports polled every 10s
-- `None` value removes stale fields when mode changes (e.g. `input.voltage` absent in OB)
+- A reading that is absent or fails its range check is withdrawn, not left at its last value (e.g. `input.voltage` on battery)
+- Read-only: the driver only ever issues read requests to the UPS
 - Status transitions debounced: 3 consecutive matching reads before publishing
 - Device loss (USB unplug, read error) closes the device and reconnects every 5 s, re-detecting the hidraw node each time
 - No invented defaults: answers `ERR DATA-STALE` until the first stream report arrives, and again if reports stop for more than 10 s. A report whose status byte is not one of the three known values is logged and does not count, so an unrecognised state shows up as lost communication instead of a frozen status
@@ -245,25 +251,29 @@ upsc ugreen@localhost:3494
 journalctl -u ugreen-ups-driver -f
 ```
 
-Expected example output from `upsc` (OL mode):
+Expected example output from `upsc` (on mains):
 ```
 battery.capacity: 43
-battery.cell.1.voltage: 4.108
-battery.cell.2.voltage: 4.108
-battery.cell.3.voltage: 4.109
-battery.cell.4.voltage: 4.107
-battery.charge: 100
+battery.cell.1.voltage: 4.099
+battery.cell.2.voltage: 4.099
+battery.cell.3.voltage: 4.097
+battery.cell.4.voltage: 4.094
+battery.charge: 96
 battery.charge.low: 40
-battery.voltage: 16.432
+battery.runtime: 2010
+battery.voltage: 16.395
 battery.voltage.nominal: 14
-input.current: 2.310
-input.voltage: 18.797
+input.voltage: 18.895
+output.current: 2.423
+output.voltage: 18.799
 output.voltage.nominal: 12
-ups.load: 13
+ups.load: 38
+ups.realpower: 46
+ups.realpower.nominal: 120
 ups.status: OL
 ```
 
-In OB mode, `input.voltage` and `input.current` are absent and `output.voltage` (~12.000) appears in their place.
+On battery `input.voltage` is absent, `output.voltage` reads about 12.000 and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
 
 ---
 
@@ -285,10 +295,13 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 
 ## Pending / Known Issues
 
-1. **battery.runtime accuracy** - bytes `[16-17]` (OB mode) give the BMS estimate, which starts very high and rapidly converges after mains loss. Could calculate independently from `battery.charge × capacity / load` as a cross-check.
-2. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
-3. **battery.voltage.nominal** - set to `14` (3.6V/cell × 4 per teardown); actual full charge reads ~16.4V, so this is conservative
-4. **[20-21] unknown** - near-zero in OB (~0.04A), ~3.0A in OL/OL_CHRG; likely a second current measurement but relationship to `[24-25]` unclear; not currently published
+1. **Runtime estimate is calibrated on one unit** - the 26.5Wh figure behind `battery.runtime` comes from two partial discharges at 43-47W. It has not been checked below 68% charge, at lighter loads, or on a second unit.
+2. **Behaviour near empty is unknown** - no capture goes below 68% charge, so the device's own low-battery flag (feature report `0x01`, threshold 20%) and whatever the UPS does as it runs out have never been observed. The driver's `OB LB` comes from the charge level alone.
+3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
+4. **`battery.capacity` unit** - published as `43` (Wh); NUT defines this variable in Ah.
+5. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
+6. **Undecoded bytes** - `[8-13]`, `[26]`, `[27]`, `[29-30]`, `[44]`, `[45]`, `[46]` in the table above.
+7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
 ---
 

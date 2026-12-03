@@ -27,91 +27,72 @@ TrueNAS SCALE setup:
 
 Stream report 0x71 byte map — V3.3 firmware
 ============================================
-Derived from live HID capture analysis (OL/OB/OL CHRG transition data).
-Confidence levels: PROBABLE = very likely correct based on observed data; PLAUSIBLE = value in
-expected range but not cross-verified; UNCERTAIN = unresolved or unclear.
+From captures on one unit (a mains outage in March 2026; an hour on mains and
+a deliberate five-minute mains cut in December 2026) and the device's HID
+report descriptor. The README has the evidence for each line.
 
-byte[7] — mode indicator (PROBABLE):
-    0x26 = OL           steady on mains, battery full
-    0x36 = OL CHRG      on mains, battery actively charging
+The report is 64 bytes including the ID and arrives once a second. Fields are
+big-endian and mean the same thing in every mode.
+
+byte[7] — status. Only three values have ever been seen:
+    0x26 = OL           on mains, not charging
+    0x36 = OL CHRG      on mains, battery charging
     0x21 = OB           on battery (mains lost)
 
-Fields present in ALL modes (PROBABLE unless noted):
+Published:
+    [16-17]  u16 mV     input.voltage          (~18.9V on mains; withdrawn on
+                                                battery, where it shows the dead
+                                                input rail discharging to ~0.39V)
+    [18-19]  u16 mV     output.voltage         (18.8V on mains, passed through;
+                                                12.0V on battery)
+    [22-23]  u16 mV     battery.voltage        (~16.4V full, 4S Li-ion)
+    [24-25]  u16 mA     output.current         (output V x this = ups.realpower)
+    [35-42]  4x u16 mV  battery.cell.N.voltage (~4.10V full)
+    [43]     byte %     battery.charge
 
-    [22-23]  BE u16 / 1000      battery.voltage       (~16.4V full, 4S Li-ion)
-    [28]     UNKNOWN             not published           (oscillates ~23↔55 on ~15 min
-                                                        cycle with transient spikes;
-                                                        likely charger duty cycle or
-                                                        state, not temperature)
-    [35-36]  BE u16 / 1000 mV  battery.cell.1.voltage (~4108mV full, ~3950mV depleted)
-    [37-38]  BE u16 / 1000 mV  battery.cell.2.voltage
-    [39-40]  BE u16 / 1000 mV  battery.cell.3.voltage
-    [41-42]  BE u16 / 1000 mV  battery.cell.4.voltage
-    [43]     raw byte %         battery.charge         (100→99→98... on discharge)
-    [45]     UNKNOWN             not published           (raw ~29-34; suspected ambient
-                                                        sensor but no variation across
-                                                        tests — not confirmed)
-    [46]     UNKNOWN             not published           (raw constant ~49; no variation
-                                                        observed — not a live sensor)
+Computed:
+    ups.realpower       output voltage x output current, W
+    ups.load            ups.realpower / 120W (the rated output)
+    battery.runtime     charge x USABLE_ENERGY_WH / ups.realpower, seconds
 
-    NOTE: Cell voltages sum to ≈ battery.voltage in both OL and OB, confirming
-    a 4S pack. Hardware: 4× SunPower INR18650-3000 (NMC, 3000mAh each) in series.
+Decoded but not published:
+    [20-21]  u16 mA     the output current again on mains, at a scale ~25% higher
+    [28]     byte W     firmware's own load figure; uses [20-21] on mains, so it
+                        reads high there and jumps when mains is cut
+    [31-32]  u16 mA     second reading of the discharge current on battery
+    [33-34]  u16 mV     battery voltage again, ~95mV above [22-23]
 
-    NOTE: battery.voltage.nominal = "14" (3.6V/cell × 4 = 14.4V rounded; per
-    teardown). battery.capacity = "43" Wh (3000mAh pack × 14.4V = 43.2Wh).
-    The UGREEN "12000mAh" marketing figure incorrectly sums 4 × 3000mAh.
+Not decoded:
+    [8-13]              further state flags
+    [26], [27]          possibly temperatures ([26] climbs during a discharge)
+    [29-30]  u16        8-17 on mains, ~710 while charging, 0 on battery
+    [44]                always 100
+    [45], [46]          possibly temperatures ([46] rises while charging)
 
-OL mode (0x26) additional fields:
+    Bytes [30] and [31], published as ups.load by earlier versions, are halves
+    of [29-30] and [31-32].
 
-    [16-17]  BE u16 / 1000      (DC input voltage ~18.89V; second measurement point
-                                  ~90-100mV above [18-19]; not published)
-    [18-19]  BE u16 / 1000      input.voltage          (PROBABLE: ~18.8V DC from 19V brick)
-    [24-25]  BE u16 / 1000      input.current          (PLAUSIBLE: ~2.3A; 19V × 2.3A ≈ 43W)
-    [30]     raw byte %         ups.load               (PROBABLE: ~11-15% at idle NAS)
+    Hardware (per teardown): 4x SunPower INR18650-3000 (NMC, 3000mAh) in series.
+    battery.voltage.nominal = "14" (3.6V/cell x 4). battery.capacity = "43" Wh
+    (3000mAh x 14.4V); the UGREEN "12000mAh" figure sums the four cells.
 
-OL CHRG mode (0x36) additional fields:
-
-    [16-17]  BE u16 / 1000      (DC input voltage ~18.87V; NOT battery.runtime —
-                                  previously misidentified; not published)
-    [18-19]  BE u16 / 1000      input.voltage          (assumed same as OL)
-    [24-25]  BE u16 / 1000      input.current          (assumed same as OL)
-    [30]     raw byte %         ups.load               (PROBABLE: ~11% at OB→OL_CHRG;
-                                                        NOTE: [29-30] as BE u16 = ~710 =
-                                                        charge current mA when [29]>0)
-
-OB mode (0x21) additional fields:
-
-    [16-17]  BE u16 seconds     battery.runtime        (PROBABLE: BMS runtime estimate;
-                                                         starts high (~11000s) then rapidly
-                                                         converges as BMS learns actual load;
-                                                         settled value ~383-390s observed
-                                                         after 12 min discharge test)
-    [18-19]  BE u16 / 1000      output.voltage         (PROBABLE: ~12.0V DC regulated
-                                                         output to NAS; different physical
-                                                         node from OL input.voltage)
-    [24-25]  BE u16 / 1000      battery.current        (PLAUSIBLE: 3.5-3.7A discharge;
-                                                         ~57W at 16V matches idle NAS)
-    [31]     raw byte %         ups.load               (PLAUSIBLE: 14% at idle NAS in OB;
-                                                         firmware shifts field from [30]
-                                                         to [31] in OB mode)
-
-Feature report map:
-    0x01          ups.alarm          (PresentStatus register; bit 7 = NeedReplacement →
-                                      published as ups.alarm "REPLACE BATTERY" when set)
-    0x06 [1]      battery.charge     (0-100% SOC from BMS; fallback/cross-check
-                                      alongside stream byte [43])
-    0x06 [2-5] LE battery.runtime    (RunTimeToEmpty, seconds LE u32; 0xFFFFFFFF or
-                                      0xFFFF = N/A (on mains); may lag stream [16-17]
-                                      during OB - device returns 16-bit 0xFFFF sentinel)
-    0x09          DelayBeforeShutdown (returns 0xFFFFFFFF when no shutdown scheduled;
-                                      previously misidentified as RunTimeToEmpty — not used)
-    0x0C          status block       (NOT used — stream byte[7] is authoritative)
-    0x13 [1-2] LE battery.capacity   (encoding unknown; raw × 4 gives ~1056Wh which
-                                      is ~24× the actual 43.2Wh — not used;
-                                      battery.capacity hardcoded to 43Wh from teardown)
-    0x22          vendor-specific    (FF.004d; value 20 = RemainingCapacityLimit threshold;
-                                      not temperature — not used)
-    0x11          disabled           (returns fixed nominal value, not live)
+Feature report map (meanings from the HID report descriptor):
+    0x01          PresentStatus      byte 1 bits: 0 ACPresent, 1 BelowRemaining-
+                                     CapacityLimit, 2 Charging, 4 Discharging
+                                     (always set), 5 Good, 7 NeedReplacement.
+                                     Only bit 7 is used, as ups.alarm.
+    0x06 [1]      RemainingCapacity  battery.charge, same value as stream [43]
+    0x06 [2-5] LE RunTimeToEmpty     NOT used: 65535 on mains, and on battery
+                                     always exactly 9 x the charge
+    0x07 [6]      PercentLoad        NOT used: always 1
+    0x08          RemainingCapacityLimit   reads 20
+    0x0C          capacity information, not a status block
+    0x0E          output voltage     whole volts: 19 on mains, 12 on battery
+    0x11          input voltage      whole volts: 20 on mains, 0 on battery
+    0x13          HighVoltageTransfer  reads 264, an AC threshold left over in
+                                     the descriptor; not battery capacity
+    0x09, 0x0A, 0xEE, 0x1F, 0x99     writable controls (delays, beeper, test);
+                                     never read or written
 """
 
 import os
@@ -262,19 +243,8 @@ def decode_status(fd):
         if r[1] <= 100:
             updates["battery.charge"] = str(r[1])
 
-    # Report 0x0C: AC/status block
-    # Status is determined solely from stream byte[7] to avoid oscillation.
-    # Deliberately not reading ups.status here.
-
-    # Report 0x13: DesignCapacity (16-bit LE)
-    # Encoding unknown — raw × 4 gives 1056 Wh (~24× actual capacity). Not used;
-    # battery.capacity is hardcoded from teardown spec.
-
-    # Report 0x22: Vendor-specific FF.004d
-    # Value 20 = RemainingCapacityLimit threshold, not temperature. Not used.
-
-    # Report 0x11: Output voltage
-    # Disabled: returns a fixed nominal value, not a live reading.
+    # ups.status is taken from stream byte[7] only. The other feature reports
+    # are described in the module docstring; none is read here.
 
     return updates
 
@@ -304,9 +274,8 @@ def read_reports(fd, timeout):
 def decode_stream_report(data):
     """Decode the 0x71 interrupt stream report into UPS variables.
 
-    The packet layout changes between operating modes. byte[7] is the
-    authoritative mode indicator — see module docstring for the full byte
-    map with confidence annotations. PROBABLE by live capture, V3.3 firmware.
+    The layout is the same in every mode; byte[7] is the status. See the
+    module docstring for the byte map. A value of None withdraws a variable.
     """
     if not data or len(data) < 47:
         return {}
@@ -322,21 +291,21 @@ def decode_stream_report(data):
         updates["ups.status"] = "OB"
 
     # -------------------------------------------------------------------------
-    # Fields PROBABLE present in ALL modes
+    # Battery
     # -------------------------------------------------------------------------
 
-    # battery.voltage: [22-23] BE u16 / 1000  (PROBABLE)
+    # battery.voltage: [22-23] BE u16 / 1000
     batt_v_raw = (data[22] << 8) | data[23]
     if 13000 < batt_v_raw < 18000:
         updates["battery.voltage"] = f"{batt_v_raw / 1000.0:.3f}"
 
-    # battery.charge: byte [43] raw %  (PROBABLE: countdown from 100% on discharge)
+    # battery.charge: byte [43] raw %
     charge = data[43]
     if 0 <= charge <= 100:
         updates["battery.charge"] = str(charge)
 
-    # Cell voltages: [35-36],[37-38],[39-40],[41-42] BE u16 / 1000 mV  (PROBABLE)
-    # Present in both OL and OB; sum ≈ battery.voltage confirming 4S pack.
+    # Cell voltages: [35-36],[37-38],[39-40],[41-42] BE u16 / 1000 mV
+    # Sum ≈ battery.voltage, confirming a 4S pack.
     # These are non-standard NUT variables but useful for cell balance monitoring.
     cell_valid = True
     cell_mv = []
