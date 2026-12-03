@@ -69,6 +69,17 @@ class LowBatteryTest(unittest.TestCase):
         self.feed(OL, 5, 5, 5, 5)
         self.assertEqual(status(), 'VAR ugreen ups.status "OL"')
 
+    def test_low_battery_stays_set_while_still_on_battery(self):
+        self.feed(OB, 20, 20, 20, 21, 22)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
+
+    def test_low_battery_clears_when_mains_returns(self):
+        self.feed(OB, 20, 20, 20)
+        self.feed(OL, 20, 20, 20)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OL"')
+        self.feed(OB, 60, 60, 60)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
+
     def test_threshold_comes_from_battery_charge_low(self):
         drv.state.vars["battery.charge.low"] = "50"
         self.feed(OB, 45, 45, 45)

@@ -441,7 +441,11 @@ class StatusDebouncer:
         if self.status != reading:
             logging.debug(f"Status debounce: {reading} ({self.count}/{self.DEBOUNCE})")
 
-        self.low_count = self.low_count + 1 if self.status == "OB" and low_battery else 0
+        # Once reached, low battery holds until the UPS leaves battery power
+        if self.status != "OB":
+            self.low_count = 0
+        elif self.low_count < self.DEBOUNCE:
+            self.low_count = self.low_count + 1 if low_battery else 0
         if self.low_count >= self.DEBOUNCE:
             return "OB LB"
         return self.status
