@@ -267,6 +267,22 @@ In OB mode, `input.voltage` and `input.current` are absent and `output.voltage` 
 
 ---
 
+## Tests
+
+The tests need no hardware and nothing beyond Python and bash:
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+They cover the stream decoder, the reader loop, the protocol server and the installer's own functions (with `mount`, `umount`, `findmnt` and `zfs` stubbed out). On TrueNAS `/tmp` is mounted `noexec`, which stops the installer tests running their stub scripts, so point the temporary directory somewhere that allows it:
+
+```bash
+TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
+```
+
+---
+
 ## Pending / Known Issues
 
 1. **battery.runtime accuracy** - bytes `[16-17]` (OB mode) give the BMS estimate, which starts very high and rapidly converges after mains loss. Could calculate independently from `battery.charge × capacity / load` as a cross-check.
