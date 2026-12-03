@@ -114,7 +114,7 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 
 ### Notes
 - `ups.status` debounce: 3 consecutive matching reads (~3s) required before publishing a change
-- Low battery: no low-battery flag has been identified in the stream, and the one in feature report `0x01` has never been observed, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 40, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode.
+- Low battery: no low-battery flag has been identified in the stream, and the one in feature report `0x01` has never been observed, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 30, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode. It was exercised for real in December 2026 with the threshold at 40%: upsmon began the shutdown three seconds after the driver raised `OB LB`. The unit has not been run below 40%.
 - `battery.cell.*.voltage` are non-standard NUT variables; published for cell balance monitoring
 
 ---
@@ -287,7 +287,7 @@ battery.cell.2.voltage: 4.099
 battery.cell.3.voltage: 4.097
 battery.cell.4.voltage: 4.094
 battery.charge: 96
-battery.charge.low: 40
+battery.charge.low: 30
 battery.current: 0.013
 battery.runtime: 2010
 battery.temperature: 30

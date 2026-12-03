@@ -129,9 +129,11 @@ DRIVER_VER    = "0.2"
 NOMINAL_POWER_W = 120  # rated output, from the device label (12V 10A, 120W max)
 
 # Energy a full battery delivers at the output, in Wh. Measured on one unit at
-# a 43-47W load: 26.5 (March 2026, 100% -> 68%) and 27.1 (December 2026,
-# 96% -> 81%). The lower figure is used. It is about 60% of the 43.2Wh on the
-# nameplate, and has not been checked below 68% charge or at lighter loads.
+# a 43-47W load, three times: 26.5 (March 2026, 100% -> 68%), 27.1 (December
+# 2026, 96% -> 81%) and 26.1 (December 2026, 100% -> 40%). 26.5 is within 3%
+# of all three; with it, the estimate at the start of the longest run
+# predicted the time to reach 40% to within 2%. It is about 60% of the 43.2Wh
+# on the nameplate, and has not been checked below 40% or at lighter loads.
 USABLE_ENERGY_WH = 26.5
 
 STALE_AFTER   = 10.0   # seconds without a stream report of known status before data is stale
@@ -149,7 +151,7 @@ class UPSState:
             "driver.version.internal": DRIVER_VER,
             "ups.mfr":                 "UGREEN",
             "ups.model":               "US3000",
-            "battery.charge.low":      "40",   # overridden by --low-battery
+            "battery.charge.low":      "30",   # overridden by --low-battery
             "battery.voltage.nominal": "14",   # 4S Li-ion nominal — 4× INR18650-3000 in series, 3.6V/cell × 4 = 14.4V
             "output.voltage.nominal":  "12",   # DC output to NAS (confirmed label on device)
             "ups.realpower.nominal":   str(NOMINAL_POWER_W),
@@ -683,9 +685,9 @@ def main():
                         help="TCP port for NUT protocol (default: 3494)")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
-    parser.add_argument("--low-battery", type=int, default=40, metavar="PERCENT",
+    parser.add_argument("--low-battery", type=int, default=30, metavar="PERCENT",
                         help="Report low battery (LB) at or below this charge "
-                             "while on battery (default: 40)")
+                             "while on battery (default: 30)")
     parser.add_argument("--capture", metavar="FILE",
                         help="Append every raw report to FILE as timestamped hex")
     parser.add_argument("--debug", action="store_true",
