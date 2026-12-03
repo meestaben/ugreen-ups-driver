@@ -118,6 +118,30 @@ class PatchDriverListTest(unittest.TestCase):
                                  f"mount --bind {self.install}/driver.list {self.stock}"])
 
 
+class EncryptedDatasetTest(unittest.TestCase):
+    def check(self, zfs_stub_body):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stub = os.path.join(tmp.name, "zfs")
+        with open(stub, "w") as f:
+            f.write(f"#!/bin/bash\n{zfs_stub_body}\n")
+        os.chmod(stub, 0o755)
+        return run(f'PATH="{tmp.name}:$PATH"; check_dataset_unlocked_at_boot')
+
+    def test_passphrase_encrypted_dataset_is_refused(self):
+        result = self.check("echo passphrase")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("passphrase-encrypted", result.stderr)
+
+    def test_unencrypted_and_key_file_datasets_are_accepted(self):
+        for keyformat in ("none", "hex", "raw"):
+            with self.subTest(keyformat=keyformat):
+                self.assertEqual(self.check(f"echo {keyformat}").returncode, 0)
+
+    def test_path_zfs_cannot_describe_is_accepted(self):
+        self.assertEqual(self.check("exit 1").returncode, 0)
+
+
 class ExistingConfigTest(unittest.TestCase):
     def is_ours(self, config_json):
         return subprocess.run(

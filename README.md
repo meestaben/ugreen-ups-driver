@@ -226,7 +226,7 @@ chmod +x install-ugreen-ups.sh
 Uninstall refuses any path that is not a plain directory inside a pool under `/mnt`. It deletes only the files the installer created and removes the directory only if nothing else is left in it.
 
 The installer:
-1. Copies driver files to install path (must be under `/mnt`)
+1. Copies driver files to install path (must be under `/mnt`, and not on a passphrase-encrypted dataset - those are locked at boot, so the driver would not start until unlocked by hand)
 2. Writes `find-and-bind-ups.sh`, systemd service, and init script (all path-templated)
 3. Bind-mounts a patched copy of `/usr/share/nut/driver.list` with the `dummy-ups` entry (the read-only system dataset is never modified)
 4. Generates a random upsmon password (stored at `$INSTALL_PATH/.upsmon-password`, mode 600)

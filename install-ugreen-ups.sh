@@ -45,7 +45,16 @@ check_install_path() {
     mountpoint -q "$(echo "$INSTALL_PATH" | cut -d'/' -f1-3)" \
         || error "Install path does not appear to be on a mounted pool: $INSTALL_PATH"
     mkdir -p "$INSTALL_PATH"
+    check_dataset_unlocked_at_boot
     info "Install path: $INSTALL_PATH"
+}
+
+# Passphrase datasets stay locked at boot, so the post-init script and driver
+# would be missing until someone unlocks them by hand.
+check_dataset_unlocked_at_boot() {
+    if [ "$(zfs get -H -o value keyformat "$INSTALL_PATH" 2>/dev/null)" = "passphrase" ]; then
+        error "Install path is on a passphrase-encrypted dataset, which is locked at boot: $INSTALL_PATH"
+    fi
 }
 
 # Uninstall deletes files, so the path must be a plain absolute path to a
