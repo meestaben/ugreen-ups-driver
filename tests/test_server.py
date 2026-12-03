@@ -38,6 +38,12 @@ class ProcessCommandTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(drv.process_command(f"GET VAR ugreen {name}"), "ERR VAR-NOT-SUPPORTED")
 
+    def test_no_instant_commands_are_advertised(self):
+        self.assertEqual(
+            drv.process_command("LIST CMD ugreen"),
+            "BEGIN LIST CMD ugreen\nEND LIST CMD ugreen",
+        )
+
     def test_unknown_command_is_rejected(self):
         self.assertEqual(drv.process_command("FSD ugreen"), "ERR UNKNOWN-COMMAND")
 

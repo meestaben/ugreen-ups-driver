@@ -9,7 +9,7 @@ Confirmed working with: UGREEN US3000, firmware V3.3, TrueNAS SCALE, NUT 2.8.0.
 USB: VID 0x2b89 PID 0xffff
 
 Usage:
-    python ugreen_ups_driver.py [--hidraw /dev/hidrawX] [--port 3493] [--debug]
+    python ugreen_ups_driver.py [--hidraw /dev/hidrawX] [--port 3494] [--debug]
 
 TrueNAS SCALE setup:
     This daemon runs on a separate port (e.g. 3494) and NUT dummy-ups proxies
@@ -609,7 +609,6 @@ def process_command(cmd):
         if name != UPS_NAME:
             return "ERR UNKNOWN-UPS"
         return (f"BEGIN LIST CMD {name}\n"
-                f"CMD {name} beeper.toggle\n"
                 f"END LIST CMD {name}")
 
     # GET VAR <upsname> <varname>
@@ -679,8 +678,8 @@ def main():
     parser = argparse.ArgumentParser(description="UGREEN US3000 NUT driver daemon")
     parser.add_argument("--hidraw", default=None,
                         help="hidraw device path (auto-detected if omitted)")
-    parser.add_argument("--port", type=int, default=3493,
-                        help="TCP port for NUT protocol (default: 3493)")
+    parser.add_argument("--port", type=int, default=3494,
+                        help="TCP port for NUT protocol (default: 3494)")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--low-battery", type=int, default=20, metavar="PERCENT",
