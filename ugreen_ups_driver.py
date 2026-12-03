@@ -5,7 +5,7 @@ ugreen_ups_driver.py — NUT-compatible driver daemon for UGREEN US3000 UPS
 Reads HID feature/interrupt reports directly via hidraw and exposes
 UPS data over a TCP socket in NUT server protocol format.
 
-Confirmed working with: UGREEN US3000, firmware V3.3, TrueNAS SCALE, NUT 2.8.0.
+Confirmed working with: UGREEN US3000, firmware V3.3, TrueNAS SCALE 25.10, NUT 2.8.0.
 USB: VID 0x2b89 PID 0xffff
 
 Usage:

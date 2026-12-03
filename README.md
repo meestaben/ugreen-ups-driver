@@ -4,7 +4,7 @@ Pure Python NUT driver for the UGREEN US3000 UPS on TrueNAS SCALE (tested on DXP
 
 The US3000 does present standard HID Power Device reports, but most of them are placeholders (see the feature report table below). Its real measurements are in a vendor-defined report, `0x71` on HID page `0xFF00`, which it sends once a second. The driver reads `/dev/hidrawN` directly via `HIDIOCGFEATURE` ioctl and interrupt stream, decodes the proprietary byte map, and serves NUT protocol on a secondary port (default 3494). TrueNAS NUT is configured with `dummy-ups` pointing at `localhost:3494`.
 
-USB: VID `2b89` PID `ffff`. Tested with firmware **V3.3** only.
+USB: VID `2b89` PID `ffff`. Tested with firmware **V3.3** only, on TrueNAS SCALE 25.10.8 (NUT 2.8.0, Python 3.11).
 
 ## Repository Contents
 
@@ -12,6 +12,7 @@ USB: VID `2b89` PID `ffff`. Tested with firmware **V3.3** only.
 |------|-------------|
 | `ugreen_ups_driver.py` | Python NUT driver - reads HID raw device, serves NUT protocol |
 | `install-ugreen-ups.sh` | Installer/uninstaller - idempotent, configures everything via TrueNAS middleware API |
+| `tests/` | Unit tests, including real reports captured from the UPS (`tests/fixtures/`) |
 
 The installer generates these files at install time (not committed - contain templated paths):
 - `find-and-bind-ups.sh` - locates USB device by VID/PID and binds hidraw
@@ -172,6 +173,21 @@ TrueNAS only accepts a UPS driver listed in `/usr/share/nut/driver.list`, but `/
 ```
 Bind mounts do not survive a reboot, so the init script re-runs it on every boot, starting from whatever stock list the current TrueNAS version ships. The row is only checked when UPS settings are saved; the UPS service itself runs without it. This approach comes from [sslees's fork](https://github.com/sslees/ugreen-ups-driver).
 
+### What the TrueNAS graphs show
+TrueNAS draws its UPS graphs from netdata's NUT collector, which reads a fixed set of variables:
+
+| TrueNAS graph | Reads | With this driver |
+|---------------|-------|------------------|
+| UPS Charging | `battery.charge` | Charge % |
+| UPS Runtime | `battery.runtime` | The computed estimate, on mains as well as on battery |
+| UPS Voltage | `battery.voltage`, `input.voltage`, `output.voltage` | All three |
+| UPS Input Load | `ups.load` | Load as a percentage of 120W |
+| UPS Temperature | `ups.temperature` | The board sensor (provisional) |
+| UPS Input Current | `input.current.nominal` only | Always zero. The graph plots a rated current, not a measured one, and the driver publishes no rating |
+| UPS Input Frequency | `input.frequency` | Always zero; the UPS is DC |
+
+`output.current`, `battery.current`, `ups.realpower`, `battery.temperature` and the cell voltages are served by NUT (`upsc ugreen@localhost`) but TrueNAS has no graph for them.
+
 ### Middleware API reference
 ```bash
 # Configure UPS (install)
@@ -235,6 +251,13 @@ chmod +x install-ugreen-ups.sh
 ```
 
 Uninstall refuses any path that is not a plain directory inside a pool under `/mnt`. It deletes only the files the installer created and removes the directory only if nothing else is left in it.
+
+To upgrade an existing installation to a newer driver, replace the one file and restart the service. The TrueNAS UPS configuration is not touched, and UPS monitoring is interrupted for about five seconds:
+```bash
+install -o root -g root -m 755 ugreen_ups_driver.py /mnt/tank/system/ugreen-ups/ugreen_ups_driver.py
+systemctl restart ugreen-ups-driver
+```
+Re-running `install` also upgrades in place (it leaves the UPS configuration alone when it already points at this driver) and additionally refreshes the service unit and the helper scripts.
 
 The installer:
 1. Copies driver files to install path (must be under `/mnt`, and not on a passphrase-encrypted dataset - those are locked at boot, so the driver would not start until unlocked by hand)
@@ -307,7 +330,7 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 2. **Behaviour near empty is unknown** - no capture goes below 68% charge, so the device's own low-battery flag (feature report `0x01`, threshold 20%) and whatever the UPS does as it runs out have never been observed. The driver's `OB LB` comes from the charge level alone.
 3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
 4. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
-5. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values, but neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
+5. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values. With a fan on the unit and the load steady at 45W, both fell below their resting values within 20 minutes (battery 32 -> 29, board 40 -> 37, against 30-31 and 39 at rest). The recovery after the fan stopped was not recorded, neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
 6. **Undecoded bytes** - `[8-13]`, `[26]`, `[44]` in the table above.
 7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
@@ -316,6 +339,15 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 ## Disclaimer
 
 This software is provided as-is for experimental use. The author accepts no responsibility for any damage to hardware, data loss, or system instability resulting from its use. Use at your own risk!
+
+---
+
+## Acknowledgements
+
+- **GohToh** showed by load-step testing that byte `[30]` does not track load and that the value at `[16-17]` is not a usable runtime, and proposed computing load and runtime from measured voltage and current ([PR #1](https://github.com/meestaben/ugreen-ups-driver/pull/1)).
+- **sslees** contributed the bind-mounted driver list that makes installation work with a read-only `/usr`, the encrypted-dataset check, the clearing of readings left over from another power mode, and the 40% low-battery default ([fork](https://github.com/sslees/ugreen-ups-driver)).
+- **ChargerLAB**'s teardown[1] identified the cells, the fuel gauge and the power stages.
+- Upstream NUT issues [#2987](https://github.com/networkupstools/nut/issues/2987) and [#3281](https://github.com/networkupstools/nut/issues/3281) record what a stock `usbhid-ups` gets from this UPS.
 
 ---
 
