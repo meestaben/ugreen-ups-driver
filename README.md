@@ -59,7 +59,7 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[20-21]` | u16 mA | not published - the output current again on mains, at a scale about 25% higher (`1.257 x [24-25] - 24mA` over 3,600 samples); ~39 on battery | Confirmed, not used |
 | `[22-23]` | u16 mV | `battery.voltage` (~16.4V full, 4S Li-ion) | Confirmed |
 | `[24-25]` | u16 mA | `output.current`. Output voltage x this is `ups.realpower`; across the December cut it read 45.5W in the minute before and 45.6W in the minute after | Confirmed |
-| `[26]`, `[27]` | bytes | not published - `[26]` climbs 32 -> 36 during a discharge and falls back; `[27]` stays at 38-40. Possibly temperatures | Unknown |
+| `[26]`, `[27]` | bytes | not published - possibly temperatures in °C. `[26]` sits at 32 on mains, climbs a step every minute or so during a discharge (to 36-37) and falls back slowly afterwards. `[27]` sits at 38-39 and creeps up to 41 while charging | Unknown |
 | `[28]` | byte, W | not published - the firmware's own load figure in watts. On battery it equals output voltage x `[24-25]`; on mains it uses `[20-21]`, so it reads about 25% high and jumps at a cut | Confirmed, not used |
 | `[29-30]` | u16 | not published - 8-17 on mains when not charging, about 710 while charging, 0 on battery. Looks like charge current; the unit is not established | Unknown |
 | `[31-32]` | u16 mA | not published - 0 on mains; on battery a second reading of the discharge current, within 3% of `[24-25]` | Confirmed, not used |
@@ -67,7 +67,8 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[35-36]` ... `[41-42]` | u16 mV each | `battery.cell.1.voltage` ... `battery.cell.4.voltage` (~4.10V full) | Confirmed |
 | `[43]` | byte % | `battery.charge` - matches feature report `0x06` at every sample | Confirmed |
 | `[44]` | byte | not published - always 100 | Unknown |
-| `[45]`, `[46]` | bytes | not published - `[45]` drifts 29 -> 34 through a discharge and recharge; `[46]` is 48-49 and rises to 53 while charging. Possibly temperatures | Unknown |
+| `[45]` | byte | not published - possibly the battery temperature in °C: 30-31 on mains, drifting up to 32-34 through a discharge and recharge. It follows the cell voltages and charge in the packet | Unknown |
+| `[46]` | flags | not published - a copy of the PresentStatus byte from feature report `0x01`, updated every second: `0x31` on mains, `0x30` on battery, `0x35` charging. It changes within a second or two of each transition, so it is not a temperature | Confirmed, not used |
 
 Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the 16-bit fields `[29-30]` and `[31-32]`.
 
@@ -300,7 +301,7 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
 4. **`battery.capacity` unit** - published as `43` (Wh); NUT defines this variable in Ah.
 5. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
-6. **Undecoded bytes** - `[8-13]`, `[26]`, `[27]`, `[29-30]`, `[44]`, `[45]`, `[46]` in the table above.
+6. **Undecoded bytes** - `[8-13]`, `[26]`, `[27]`, `[29-30]`, `[44]`, `[45]` in the table above. No temperature has been confirmed: `[26]`, `[27]` and `[45]` behave like temperature sensors but have not been checked against a thermometer. The device has no frequency to report (it is DC in, DC out).
 7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
 ---

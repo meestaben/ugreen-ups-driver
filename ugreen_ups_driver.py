@@ -61,13 +61,16 @@ Decoded but not published:
                         reads high there and jumps when mains is cut
     [31-32]  u16 mA     second reading of the discharge current on battery
     [33-34]  u16 mV     battery voltage again, ~95mV above [22-23]
+    [46]     flags      copy of the PresentStatus byte of feature report 0x01
+                        (0x31 on mains, 0x30 on battery, 0x35 charging)
 
 Not decoded:
     [8-13]              further state flags
-    [26], [27]          possibly temperatures ([26] climbs during a discharge)
+    [26], [27]          possibly temperatures ([26] climbs during a discharge,
+                        [27] while charging)
     [29-30]  u16        8-17 on mains, ~710 while charging, 0 on battery
     [44]                always 100
-    [45], [46]          possibly temperatures ([46] rises while charging)
+    [45]                possibly the battery temperature (30-34)
 
     Bytes [30] and [31], published as ups.load by earlier versions, are halves
     of [29-30] and [31-32].
