@@ -5,6 +5,11 @@ mains-cut-2026-12-03.csv        the seconds around a deliberate mains cut
                                 (14:56:59), one report a second
 charge-complete-2026-12-03.csv  the seconds around the end of the recharge that
                                 followed (15:29:47)
+low-battery-shutdown-2026-12-03.csv
+                                the last 40 seconds of a rundown to 40% charge,
+                                ending when the NAS shut itself down. The
+                                low-battery threshold was 40% that day; the
+                                charge reached it at 16:29:16
 mains-outage-2026-03-12.csv     a whole earlier outage, one report every ten
                                 seconds: mains, 12 minutes on battery from
                                 16:02:37, then charging from 16:14:43

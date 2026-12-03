@@ -113,6 +113,21 @@ class MainsCutReplayTest(unittest.TestCase):
         self.assertEqual([status for _, status in changes], ["OL CHRG", "OL"])
         self.assertEqual(changes[-1][0], "15:29:49")
 
+    def test_low_battery_is_raised_as_it_was_in_the_real_rundown(self):
+        # The run that shut the NAS down. The threshold was 40% that day. The
+        # charge first read 40% at 16:29:16; the third such report, at
+        # 16:29:18, raised low battery, and upsmon began the shutdown at
+        # 16:29:21.
+        drv.state.vars["battery.charge.low"] = "40"
+        changes = self.status_changes("low-battery-shutdown-2026-12-03.csv")
+        self.assertEqual([status for _, status in changes], ["OB", "OB LB"])
+        self.assertEqual(changes[-1][0], "16:29:18")
+
+    def test_the_same_rundown_would_not_raise_low_battery_at_a_30_percent_threshold(self):
+        drv.state.vars["battery.charge.low"] = "30"
+        changes = self.status_changes("low-battery-shutdown-2026-12-03.csv")
+        self.assertEqual([status for _, status in changes], ["OB"])
+
     def test_status_follows_the_march_outage(self):
         # One report every ten seconds, so each change is published on the third
         # sample that shows it: on battery at 16:02:37, :48 and :59; charging
@@ -162,7 +177,8 @@ class PhysicalConsistencyTest(unittest.TestCase):
     the decoder's own formulas: each compares one decoded quantity with an
     independent one, across every report in a capture.
     """
-    CAPTURES = ("mains-cut-2026-12-03.csv", "charge-complete-2026-12-03.csv", "mains-outage-2026-03-12.csv")
+    CAPTURES = ("mains-cut-2026-12-03.csv", "charge-complete-2026-12-03.csv",
+                "low-battery-shutdown-2026-12-03.csv", "mains-outage-2026-03-12.csv")
 
     def decoded_reports(self, name):
         return [(stamp, drv.decode_stream_report(report)) for stamp, report in stream_reports(name)]
