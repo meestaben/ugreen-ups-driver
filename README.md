@@ -103,7 +103,7 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 
 ### Notes
 - `ups.status` debounce: 3 consecutive matching reads (~3s) required before publishing a change
-- Low battery: the stream has no known low-battery flag, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 20, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode.
+- Low battery: the stream has no known low-battery flag, so the driver publishes `OB LB` after 3 consecutive on-battery readings with `battery.charge` at or below `battery.charge.low` (default 40, set with `--low-battery`). This is what triggers a TrueNAS shutdown in `LOWBATT` mode.
 - `battery.cell.*.voltage` are non-standard NUT variables; published for cell balance monitoring
 
 ---
@@ -253,7 +253,7 @@ battery.cell.2.voltage: 4.108
 battery.cell.3.voltage: 4.109
 battery.cell.4.voltage: 4.107
 battery.charge: 100
-battery.charge.low: 20
+battery.charge.low: 40
 battery.voltage: 16.432
 battery.voltage.nominal: 14
 input.current: 2.310

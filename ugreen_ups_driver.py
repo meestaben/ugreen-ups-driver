@@ -155,7 +155,7 @@ class UPSState:
             "driver.version.internal": DRIVER_VER,
             "ups.mfr":                 "UGREEN",
             "ups.model":               "US3000",
-            "battery.charge.low":      "20",
+            "battery.charge.low":      "40",   # overridden by --low-battery
             "battery.voltage.nominal": "14",   # 4S Li-ion nominal — 4× INR18650-3000 in series, 3.6V/cell × 4 = 14.4V
             "output.voltage.nominal":  "12",   # DC output to NAS (confirmed label on device)
             "battery.capacity":        "43",   # Wh — 4× INR18650-3000 in series = 3000mAh pack at 14.4V = 43.2Wh
@@ -696,9 +696,9 @@ def main():
                         help="TCP port for NUT protocol (default: 3494)")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
-    parser.add_argument("--low-battery", type=int, default=20, metavar="PERCENT",
+    parser.add_argument("--low-battery", type=int, default=40, metavar="PERCENT",
                         help="Report low battery (LB) at or below this charge "
-                             "while on battery (default: 20)")
+                             "while on battery (default: 40)")
     parser.add_argument("--capture", metavar="FILE",
                         help="Append every raw report to FILE as timestamped hex")
     parser.add_argument("--debug", action="store_true",

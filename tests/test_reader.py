@@ -53,12 +53,12 @@ class LowBatteryTest(unittest.TestCase):
         for charge in charges:
             drv.process_report(stream_report(mode=mode, charge=charge), self.debouncer)
 
-    def test_on_battery_at_the_threshold_becomes_low_battery(self):
-        self.feed(OB, 20, 20, 20)
+    def test_on_battery_at_the_default_threshold_becomes_low_battery(self):
+        self.feed(OB, 40, 40, 40)
         self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
 
-    def test_on_battery_above_the_threshold_is_not_low_battery(self):
-        self.feed(OB, 21, 21, 21, 21)
+    def test_on_battery_above_the_default_threshold_is_not_low_battery(self):
+        self.feed(OB, 41, 41, 41, 41)
         self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
 
     def test_one_bad_charge_reading_does_not_trigger_low_battery(self):
