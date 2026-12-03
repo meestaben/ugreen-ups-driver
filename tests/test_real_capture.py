@@ -1,3 +1,4 @@
+import datetime
 import unittest
 
 import ugreen_ups_driver as drv
@@ -152,6 +153,81 @@ class MarchOutageTest(unittest.TestCase):
         # 18776 mV x 2306 mA = 43.30 W; 67% x 95400 / 43.30 = 1476 s
         self.assertEqual(self.readings("2026-03-12T16:15:25"),
                          ("18.869", "18.776", "2.306", "43", "0.708", "1476", "34", "40"))
+
+
+class PhysicalConsistencyTest(unittest.TestCase):
+    """Checks that hold only if the fields mean what the driver says they mean.
+
+    Unlike the tests above, the expected values here are not worked out from
+    the decoder's own formulas: each compares one decoded quantity with an
+    independent one, across every report in a capture.
+    """
+    CAPTURES = ("mains-cut-2026-12-03.csv", "charge-complete-2026-12-03.csv", "mains-outage-2026-03-12.csv")
+
+    def decoded_reports(self, name):
+        return [(stamp, drv.decode_stream_report(report)) for stamp, report in stream_reports(name)]
+
+    def settled_reports(self, name):
+        """Reports at least three after any change of status.
+
+        At a transition the fuel-gauge fields (cell voltages, battery current)
+        still hold the previous second's values for a report or so, while the
+        status and the battery voltage have already moved.
+        """
+        rows = self.decoded_reports(name)
+        return [(stamp, got) for i, (stamp, got) in enumerate(rows)
+                if i >= 3 and all(rows[j][1]["ups.status"] == got["ups.status"] for j in range(i - 3, i))]
+
+    def test_cell_voltages_add_up_to_the_battery_voltage(self):
+        for name in self.CAPTURES:
+            for stamp, got in self.settled_reports(name):
+                cells = sum(float(got[f"battery.cell.{i}.voltage"]) for i in (1, 2, 3, 4))
+                # Within 0.15V: under a 3.7A discharge the pack voltage reads
+                # about 0.1V below the cells, the drop between the two points.
+                self.assertAlmostEqual(cells, float(got["battery.voltage"]), delta=0.15, msg=f"{name} {stamp}")
+
+    def test_on_mains_the_output_sits_just_below_the_input(self):
+        # The input is passed through a switch that drops about 0.1V
+        for name in self.CAPTURES:
+            for stamp, got in self.decoded_reports(name):
+                if got["ups.status"] != "OB" and float(got["input.voltage"]) > 15:
+                    drop = float(got["input.voltage"]) - float(got["output.voltage"])
+                    self.assertTrue(0.05 < drop < 0.15, f"{name} {stamp}: drop {drop:.3f}V")
+
+    def test_battery_current_has_the_sign_of_what_the_charge_is_doing(self):
+        for name in self.CAPTURES:
+            for stamp, got in self.settled_reports(name):
+                current = float(got["battery.current"])
+                if got["ups.status"] == "OB":
+                    self.assertLess(current, -1.0, f"{name} {stamp}")
+                elif got["ups.status"] == "OL CHRG":
+                    self.assertGreater(current, 0.5, f"{name} {stamp}")
+                elif got["ups.status"] == "OL":
+                    self.assertTrue(0.0 <= current < 0.05, f"{name} {stamp}")
+
+    def test_load_power_is_the_same_before_and_after_each_mains_cut(self):
+        # The NAS draws the same whichever way it is fed. Both discharges.
+        for name, cut in (("mains-cut-2026-12-03.csv", "14:51:45"), ("mains-outage-2026-03-12.csv", "16:02:37")):
+            rows = self.decoded_reports(name)
+            first_ob = next(i for i, (stamp, got) in enumerate(rows) if got["ups.status"] == "OB")
+            self.assertEqual(rows[first_ob][0][11:19], cut)
+            before = [int(got["ups.realpower"]) for _, got in rows[first_ob - 4:first_ob]]
+            after = [int(got["ups.realpower"]) for _, got in rows[first_ob + 2:first_ob + 6]]
+            self.assertAlmostEqual(sum(before) / 4, sum(after) / 4, delta=3, msg=name)
+
+    def test_runtime_estimate_predicts_the_measured_march_discharge(self):
+        # Independent of the decoder's formula: the time the charge actually
+        # took to fall, from the report timestamps, against what the estimate
+        # at the start said it would take.
+        rows = [(datetime.datetime.fromisoformat(stamp), got) for stamp, got in self.decoded_reports("mains-outage-2026-03-12.csv")]
+        on_battery = [(t, got) for t, got in rows if got["ups.status"] == "OB"]
+        start_time, start = on_battery[3]
+        end_time, end = on_battery[-1]
+        measured = (end_time - start_time).total_seconds()
+        used = (int(start["battery.charge"]) - int(end["battery.charge"])) / int(start["battery.charge"])
+        predicted = int(start["battery.runtime"]) * used
+        self.assertGreater(used, 0.25)
+        self.assertAlmostEqual(predicted, measured, delta=0.10 * measured)
 
 
 if __name__ == "__main__":
