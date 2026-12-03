@@ -252,6 +252,8 @@ chmod +x install-ugreen-ups.sh
 ./install-ugreen-ups.sh uninstall [/mnt/tank/system/ugreen-ups]
 ```
 
+Install refuses a path unless it, and every directory above it, is owned by root and not writable by group or others: root runs the scripts stored there at every boot, so nobody else may be able to replace them. A path that goes through a symlink is refused too, because the link could be pointed elsewhere afterwards. The check reads the permission bits only. Those cover POSIX ACLs (the group bits are the ACL mask) but not NFSv4 ACLs, so on a dataset whose ACL type is NFSv4, check its ACL yourself.
+
 Uninstall refuses any path that is not a plain directory inside a pool under `/mnt`. It deletes only the files the installer created and removes the directory only if nothing else is left in it.
 
 To upgrade an existing installation to a newer driver, replace the one file and restart the service. The TrueNAS UPS configuration is not touched, and UPS monitoring is interrupted for about five seconds:

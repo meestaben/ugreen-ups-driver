@@ -45,8 +45,36 @@ check_install_path() {
     mountpoint -q "$(echo "$INSTALL_PATH" | cut -d'/' -f1-3)" \
         || error "Install path does not appear to be on a mounted pool: $INSTALL_PATH"
     mkdir -p "$INSTALL_PATH"
+    check_path_root_only "$INSTALL_PATH"
     check_dataset_unlocked_at_boot
     info "Install path: $INSTALL_PATH"
+}
+
+# Root runs the scripts in the install path at every boot, so nobody else may
+# be able to replace them: the path and every directory above it must be owned
+# by root and not writable by group or others. Symlinks are refused because one
+# could be pointed elsewhere after this check. Reads mode bits only, not ACLs.
+check_path_root_only() {
+    local problem
+    problem=$(python3 -c '
+import os, sys
+chain = [os.path.realpath(sys.argv[1])]
+if chain[0] != sys.argv[1]:
+    print(f"{sys.argv[1]} is not a plain absolute path (it resolves to {chain[0]})")
+    sys.exit()
+while chain[0] != "/":
+    chain.insert(0, os.path.dirname(chain[0]))
+for path in chain:
+    st = os.stat(path)
+    if st.st_uid != 0:
+        print(f"{path} is not owned by root")
+        break
+    if st.st_mode & 0o022:
+        print(f"{path} is writable by group or others")
+        break
+' "$1")
+    [ -z "$problem" ] \
+        || error "Refusing to install: $problem. Root runs scripts from the install path, so only root may be able to change it"
 }
 
 # Passphrase datasets stay locked at boot, so the post-init script and driver

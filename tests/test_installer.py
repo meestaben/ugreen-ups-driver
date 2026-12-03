@@ -142,6 +142,46 @@ class EncryptedDatasetTest(unittest.TestCase):
         self.assertEqual(self.check("exit 1").returncode, 0)
 
 
+@unittest.skipIf(os.geteuid() == 0, "needs directories that root does not own")
+class RootOnlyPathTest(unittest.TestCase):
+    def test_root_owned_path_nobody_else_can_write_is_accepted(self):
+        result = run("check_path_root_only /usr/bin")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_path_owned_by_another_user_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run(f'check_path_root_only "{os.path.realpath(tmp)}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to install", result.stderr)
+        self.assertIn("not owned by root", result.stderr)
+
+    def test_path_writable_by_others_is_refused(self):
+        result = run(f'check_path_root_only "{os.path.realpath("/tmp")}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to install", result.stderr)
+        self.assertIn("writable by group or others", result.stderr)
+
+    def test_directories_above_the_path_are_checked_too(self):
+        # The temporary directory is ours, so the fault is always above the leaf
+        with tempfile.TemporaryDirectory() as tmp:
+            leaf = os.path.join(os.path.realpath(tmp), "a", "b")
+            os.makedirs(leaf)
+            result = run(f'check_path_root_only "{leaf}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to install", result.stderr)
+        self.assertNotIn(leaf, result.stderr)
+
+    def test_path_through_a_symlink_is_refused(self):
+        # The link could be pointed somewhere else after the check
+        with tempfile.TemporaryDirectory() as tmp:
+            link = os.path.join(os.path.realpath(tmp), "link")
+            os.symlink("/usr/bin", link)
+            result = run(f'check_path_root_only "{link}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to install", result.stderr)
+        self.assertIn("resolves to /usr/bin", result.stderr)
+
+
 class ExistingConfigTest(unittest.TestCase):
     def is_ours(self, config_json):
         return subprocess.run(
