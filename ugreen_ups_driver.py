@@ -124,7 +124,7 @@ REPORT_SIZE = 65   # 1 byte report ID + 64 bytes data
 # NUT protocol constants
 NUT_VERSION   = "2.8.0"
 DRIVER_NAME   = "ugreen-hid-py"
-DRIVER_VER    = "0.1"
+DRIVER_VER    = "0.2"
 
 NOMINAL_POWER_W = 120  # rated output, from the device label (12V 10A, 120W max)
 
@@ -310,10 +310,9 @@ def decode_stream_report(data):
     # Cell voltages: [35-36],[37-38],[39-40],[41-42] BE u16 / 1000 mV
     # Sum ≈ battery.voltage, confirming a 4S pack.
     # These are non-standard NUT variables but useful for cell balance monitoring.
-    cell_mv = [(data[idx] << 8) | data[idx + 1] for idx in (35, 37, 39, 41)]
-    cells_valid = all(1500 < mv < 5000 for mv in cell_mv)
-    for i, mv in enumerate(cell_mv, 1):
-        updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}" if cells_valid else None
+    for i, idx in enumerate((35, 37, 39, 41), 1):
+        mv = (data[idx] << 8) | data[idx + 1]
+        updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}" if 1500 < mv < 5000 else None
 
     # battery.current: [29-30] BE u16 mA is the charge current and [31-32]
     # BE u16 mA the discharge current. Only one is ever non-zero, so the

@@ -31,8 +31,11 @@ class DecodeStreamReportTest(unittest.TestCase):
         got = drv.decode_stream_report(stream_report(battery_mv=30000, cells_mv=(4100, 4100, 9000, 4100)))
         self.assertIn("battery.voltage", got)
         self.assertIsNone(got["battery.voltage"])
-        for i in (1, 2, 3, 4):
-            self.assertIsNone(got[f"battery.cell.{i}.voltage"])
+        self.assertIsNone(got["battery.cell.3.voltage"])
+
+    def test_one_bad_cell_reading_does_not_hide_the_others(self):
+        got = drv.decode_stream_report(stream_report(cells_mv=(4100, 4090, 9000, 4080)))
+        self.assertEqual([got[f"battery.cell.{i}.voltage"] for i in (1, 2, 3, 4)], ["4.100", "4.090", None, "4.080"])
 
     def test_output_voltage_is_published_in_every_mode(self):
         for mode, output_mv, want in [(0x26, 18797, "18.797"), (0x36, 18758, "18.758"), (0x21, 12000, "12.000")]:
