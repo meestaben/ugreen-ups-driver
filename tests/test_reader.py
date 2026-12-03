@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import ugreen_ups_driver as drv
 from tests.packets import stream_report
@@ -38,6 +41,35 @@ class ProcessReportTest(unittest.TestCase):
         data[0] = 0x06
         drv.process_report(bytes(data), self.debouncer)
         self.assertEqual(status(), "ERR DATA-STALE")
+
+
+class DeviceLossTest(unittest.TestCase):
+    def setUp(self):
+        drv.state = drv.UPSState()
+
+    def test_closed_device_raises_after_processing_what_it_sent(self):
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        os.set_blocking(r, False)
+        os.write(w, stream_report(mode=OB))
+        os.close(w)
+        with self.assertRaises(OSError):
+            drv.read_device(r, poll_interval=0)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
+
+    def test_device_is_detected_again_on_each_connect(self):
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(stream_report(mode=OB))
+            f.flush()
+            with mock.patch.object(drv, "find_hidraw", return_value=f.name):
+                with self.assertRaises(OSError):
+                    drv.connect_and_read(None, poll_interval=0)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
+
+    def test_missing_device_is_an_os_error(self):
+        with mock.patch.object(drv, "find_hidraw", return_value=None):
+            with self.assertRaises(OSError):
+                drv.connect_and_read(None, poll_interval=0)
 
 
 if __name__ == "__main__":

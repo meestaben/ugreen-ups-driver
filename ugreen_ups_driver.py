@@ -253,16 +253,21 @@ def decode_status(fd):
 
 
 def read_interrupt(fd, timeout_ms=200):
-    """Read one interrupt report from EP1 IN (report ID 0x71)."""
+    """Read one interrupt report from EP1 IN (report ID 0x71).
+
+    Returns None on timeout. Raises OSError if the device has gone away.
+    """
     import select
     rlist, _, _ = select.select([fd], [], [], timeout_ms / 1000.0)
     if not rlist:
         return None
     try:
         data = os.read(fd, 64)
-        return data
-    except OSError:
+    except BlockingIOError:
         return None
+    if not data:
+        raise OSError("hidraw device closed")
+    return data
 
 
 def decode_stream_report(data):
@@ -430,34 +435,48 @@ def process_report(data, debouncer):
     state.mark_report_seen()
 
 
-def hid_reader_loop(hidraw_path, poll_interval=2.0):
-    """Main HID polling loop — runs in a background thread."""
-    global state
-
-    logging.info(f"HID reader starting on {hidraw_path}")
+def read_device(fd, poll_interval):
+    """Read and publish reports from an open hidraw device until it fails."""
+    feature_countdown = 0
+    debouncer = StatusDebouncer()
 
     while True:
+        # Read interrupt report (fast path, ~1s cadence from device)
+        stream_data = read_interrupt(fd, timeout_ms=1500)
+        if stream_data:
+            process_report(stream_data, debouncer)
+
+        # Poll feature reports every ~10 seconds
+        feature_countdown -= poll_interval
+        if feature_countdown <= 0:
+            publish(decode_status(fd))
+            feature_countdown = 10.0
+
+        time.sleep(poll_interval)
+
+
+def connect_and_read(hidraw_path, poll_interval):
+    """Open the device and read from it until it fails (raises OSError).
+
+    With no explicit path the device is detected afresh on every call, because
+    the hidraw node number can change when the UPS is replugged.
+    """
+    path = hidraw_path or find_hidraw()
+    if not path:
+        raise OSError("UGREEN US3000 hidraw device not found")
+    fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    logging.info(f"Opened {path}")
+    try:
+        read_device(fd, poll_interval)
+    finally:
+        os.close(fd)
+
+
+def hid_reader_loop(hidraw_path, poll_interval=2.0):
+    """Main HID polling loop — runs in a background thread."""
+    while True:
         try:
-            fd = os.open(hidraw_path, os.O_RDWR | os.O_NONBLOCK)
-            logging.info(f"Opened {hidraw_path}")
-
-            feature_countdown = 0
-            debouncer = StatusDebouncer()
-
-            while True:
-                # Read interrupt report (fast path, ~1s cadence from device)
-                stream_data = read_interrupt(fd, timeout_ms=1500)
-                if stream_data:
-                    process_report(stream_data, debouncer)
-
-                # Poll feature reports every ~10 seconds
-                feature_countdown -= poll_interval
-                if feature_countdown <= 0:
-                    publish(decode_status(fd))
-                    feature_countdown = 10.0
-
-                time.sleep(poll_interval)
-
+            connect_and_read(hidraw_path, poll_interval)
         except OSError as e:
             logging.warning(f"HID error: {e} — retrying in 5s")
         except Exception as e:
@@ -635,7 +654,7 @@ def main():
     # Start HID reader thread
     reader = threading.Thread(
         target=hid_reader_loop,
-        args=(hidraw, args.poll),
+        args=(args.hidraw, args.poll),
         daemon=True,
         name="hid-reader"
     )
