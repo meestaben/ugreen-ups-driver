@@ -62,8 +62,8 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[26]` | byte | not published - behaves like a temperature sensor on the discharge path: 32 on mains, climbing a step every minute or so during a discharge (to 36-37) and falling back slowly afterwards | Unknown |
 | `[27]` | byte °C | `ups.temperature` - 38-39 on mains, creeping up to 41 while charging; taken to be a board sensor | Provisional |
 | `[28]` | byte, W | not published - the firmware's own load figure in watts. On battery it equals output voltage x `[24-25]`; on mains it uses `[20-21]`, so it reads about 25% high and jumps at a cut | Confirmed, not used |
-| `[29-30]` | u16 | not published - 8-17 on mains when not charging, about 710 while charging, 0 on battery. Looks like charge current; the unit is not established | Unknown |
-| `[31-32]` | u16 mA | not published - 0 on mains; on battery a second reading of the discharge current, within 3% of `[24-25]` | Confirmed, not used |
+| `[29-30]` | u16 mA | `battery.current`, positive - the charge current: a steady 0.71A while charging, cutting off within a second at 100%; about 0.01A at rest; 0 on battery | Confirmed |
+| `[31-32]` | u16 mA | `battery.current`, negative - the discharge current: 0 on mains, about 3.5-3.8A on battery at a 45W load. It rises as the battery voltage sags, which the output current does not | Confirmed |
 | `[33-34]` | u16 mV | not published - battery voltage again, about 95mV above `[22-23]` | Confirmed, not used |
 | `[35-36]` ... `[41-42]` | u16 mV each | `battery.cell.1.voltage` ... `battery.cell.4.voltage` (~4.10V full) | Confirmed |
 | `[43]` | byte % | `battery.charge` - matches feature report `0x06` at every sample | Confirmed |
@@ -71,7 +71,9 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[45]` | byte °C | `battery.temperature` - 30-31 on mains with the room at 25-26°C, drifting up to 32-34 through a discharge and recharge. It follows the cell voltages and charge in the packet | Provisional |
 | `[46]` | flags | not published - a copy of the PresentStatus byte from feature report `0x01`, updated every second: `0x31` on mains, `0x30` on battery, `0x35` charging. It changes within a second or two of each transition, so it is not a temperature | Confirmed, not used |
 
-Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the 16-bit fields `[29-30]` and `[31-32]`.
+Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the battery current fields `[29-30]` and `[31-32]`.
+
+`battery.current` is `[29-30]` minus `[31-32]`; in 6,399 captured reports the two were never both non-zero. Two checks support the scale. After the December cut the recharge returned 388mAh (0.71A for 33 minutes) against about 417mAh drawn, within 7%. And the step in battery voltage when each current starts or stops gives the same pack resistance, about 100mΩ: 370mV at 3.7A when the cut began, 70mV at 0.71A when charging ended.
 
 Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4× SunPower INR18650-3000 NMC in series). `battery.voltage.nominal` = `14` (3.6V/cell × 4). The UGREEN "12000 mAh" figure is the sum of all four individual cell capacities.
 
@@ -106,7 +108,8 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 
 - **Standby drain.** On mains with a full battery the charge drifts down about 2% an hour with nothing flowing in. The threshold at which it tops up has not been captured.
 - **Discharge rate.** About 21-22 seconds per 1% of charge at a 43-47W load.
-- **Charging.** After a cut the UPS goes straight to `OL CHRG`; `[29-30]` reads about 710 throughout.
+- **Charging.** After a cut the UPS goes straight to `OL CHRG` and charges at a constant 0.71A until it stops at 100%; recovering 19% took 33 minutes. The charge percentage climbs unevenly (about 37 seconds per 1% up to 90%, far slower above) although the current does not change.
+- **On battery the pack supplies more than the output delivers.** In both discharges 76-79% of the power leaving the battery reached the NAS (in December, 3.8A at 15.6V, 59W, for 47W out). This is part of why the usable energy is well under the nameplate figure.
 
 ### Notes
 - `ups.status` debounce: 3 consecutive matching reads (~3s) required before publishing a change
@@ -262,6 +265,7 @@ battery.cell.3.voltage: 4.097
 battery.cell.4.voltage: 4.094
 battery.charge: 96
 battery.charge.low: 40
+battery.current: 0.013
 battery.runtime: 2010
 battery.temperature: 30
 battery.voltage: 16.395
@@ -277,7 +281,7 @@ ups.status: OL
 ups.temperature: 39
 ```
 
-On battery `input.voltage` falls to about 0.4, `output.voltage` reads about 12.000 and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
+On battery `input.voltage` falls to about 0.4, `output.voltage` reads about 12.000, `battery.current` goes negative (about -3.5) and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
 
 ---
 
@@ -305,7 +309,7 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 4. **`battery.capacity` unit** - published as `43` (Wh); NUT defines this variable in Ah.
 5. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
 6. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values, but neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
-7. **Undecoded bytes** - `[8-13]`, `[26]`, `[29-30]`, `[44]` in the table above.
+7. **Undecoded bytes** - `[8-13]`, `[26]`, `[44]` in the table above.
 8. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
 ---

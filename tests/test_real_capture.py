@@ -62,6 +62,18 @@ class RealPacketPowerTest(unittest.TestCase):
         self.assertLessEqual(max(before + after) - min(before + after), 4)
 
 
+class RealPacketBatteryCurrentTest(unittest.TestCase):
+    # Raw fields: mains [29-30]=13, battery [31-32]=3537, charging [29-30]=712
+    def test_trickle_at_rest_on_mains(self):
+        self.assertEqual(decoded(MAINS)["battery.current"], "0.013")
+
+    def test_discharge_on_battery(self):
+        self.assertEqual(decoded(BATTERY)["battery.current"], "-3.537")
+
+    def test_charge_after_mains_returns(self):
+        self.assertEqual(decoded(CHARGING)["battery.current"], "0.712")
+
+
 class RealPacketTemperatureTest(unittest.TestCase):
     # Read straight from bytes [27] and [45] of each packet. The room was at
     # 25-26 degrees C and the UPS sits in a cabinet.

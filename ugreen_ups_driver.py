@@ -47,6 +47,9 @@ Published:
                                                 12.0V on battery)
     [22-23]  u16 mV     battery.voltage        (~16.4V full, 4S Li-ion)
     [24-25]  u16 mA     output.current         (output V x this = ups.realpower)
+    [29-30]  u16 mA     battery.current        (charge current: ~0.71A charging,
+                                                ~0.01A at rest; positive)
+    [31-32]  u16 mA     battery.current        (discharge current; negative)
     [35-42]  4x u16 mV  battery.cell.N.voltage (~4.10V full)
     [43]     byte %     battery.charge
     [27]     byte C     ups.temperature        (provisional: 38-41, board)
@@ -61,7 +64,6 @@ Decoded but not published:
     [20-21]  u16 mA     the output current again on mains, at a scale ~25% higher
     [28]     byte W     firmware's own load figure; uses [20-21] on mains, so it
                         reads high there and jumps when mains is cut
-    [31-32]  u16 mA     second reading of the discharge current on battery
     [33-34]  u16 mV     battery voltage again, ~95mV above [22-23]
     [46]     flags      copy of the PresentStatus byte of feature report 0x01
                         (0x31 on mains, 0x30 on battery, 0x35 charging)
@@ -69,11 +71,10 @@ Decoded but not published:
 Not decoded:
     [8-13]              further state flags
     [26]                possibly a third temperature (climbs during a discharge)
-    [29-30]  u16        8-17 on mains, ~710 while charging, 0 on battery
     [44]                always 100
 
     Bytes [30] and [31], published as ups.load by earlier versions, are halves
-    of [29-30] and [31-32].
+    of the battery current fields [29-30] and [31-32].
 
     Hardware (per teardown): 4x SunPower INR18650-3000 (NMC, 3000mAh) in series.
     battery.voltage.nominal = "14" (3.6V/cell x 4). battery.capacity = "43" Wh
@@ -322,6 +323,21 @@ def decode_stream_report(data):
         for i, mv in enumerate(cell_mv, 1):
             updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}"
 
+    # battery.current: [29-30] BE u16 mA is the charge current and [31-32]
+    # BE u16 mA the discharge current. Only one is ever non-zero, so the
+    # difference gives a signed figure: positive while charging (a steady
+    # 0.71A until it cuts off at 100%), negative on battery, about +0.01 at
+    # rest. Two checks support the mA scale: the charge returned after a
+    # discharge matches what was drawn to within 7%, and the step in battery
+    # voltage when each current starts or stops gives the same pack
+    # resistance, about 100 mOhm.
+    charge_ma = (data[29] << 8) | data[30]
+    discharge_ma = (data[31] << 8) | data[32]
+    if charge_ma < 20000 and discharge_ma < 20000:
+        updates["battery.current"] = f"{(charge_ma - discharge_ma) / 1000.0:.3f}"
+    else:
+        updates["battery.current"] = None
+
     # Temperatures, provisional. Bytes [27] and [45] behave like temperature
     # sensors in degrees C but have not been checked against a thermometer.
     # [45] reads 30-31 with the room at 25-26C and drifts up a few degrees
@@ -370,7 +386,7 @@ def decode_stream_report(data):
     # Not used: [20-21] is the same current on mains at a scale about 25%
     # higher, and byte [28] is the firmware's own watts figure, which uses
     # [20-21] on mains and so jumps at a cut. Bytes [30] and [31], once taken
-    # for load %, are halves of the 16-bit fields [29-30] and [31-32].
+    # for load %, are halves of the battery current fields above.
     out_ma = (data[24] << 8) | data[25]
     if 0 < out_ma < 20000:
         updates["output.current"] = f"{out_ma / 1000.0:.3f}"
