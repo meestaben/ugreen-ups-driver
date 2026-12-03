@@ -283,8 +283,7 @@ BIND_EOF
 Description=UGREEN US3000 UPS NUT Driver
 Before=nut-driver@${UPS_IDENTIFIER}.service nut-server.service
 After=network.target
-StartLimitIntervalSec=60
-StartLimitBurst=3
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -293,7 +292,7 @@ ExecStartPre=/bin/sleep 2
 ExecStartPre=${INSTALL_PATH}/${BIND_SCRIPT}
 ExecStart=/usr/bin/python3 ${INSTALL_PATH}/${DRIVER_SCRIPT} --host 127.0.0.1 --port ${UPS_PORT}
 ExecStartPost=/bin/bash -c "sleep 3 && systemctl --no-block start nut-driver@${UPS_IDENTIFIER} nut-server nut-monitor"
-Restart=on-failure
+Restart=always
 RestartSec=10
 
 
