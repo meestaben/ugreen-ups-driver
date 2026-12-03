@@ -196,6 +196,22 @@ CAPTURE_FEATURES = (0x01, 0x03, 0x06, 0x07, 0x08, 0x0E, 0x11, 0x18)
 
 # HID reader
 
+def is_us3000(uevent):
+    """True if a hidraw device's sysfs uevent text is the US3000.
+
+    The HID_ID line reads bus:vendor:product in hex, zero-padded on some
+    kernels (0003:00002B89:0000FFFF) and not on others.
+    """
+    for line in uevent.splitlines():
+        if line.startswith("HID_ID="):
+            try:
+                _, vendor, product = (int(part, 16) for part in line[len("HID_ID="):].split(":"))
+            except ValueError:
+                return False
+            return (vendor, product) == (VENDOR_ID, PRODUCT_ID)
+    return False
+
+
 def find_hidraw():
     """Find the hidraw node for VID:2b89 PID:ffff"""
     base = "/sys/class/hidraw"
@@ -205,11 +221,8 @@ def find_hidraw():
         uevent = os.path.join(base, node, "device", "uevent")
         try:
             with open(uevent) as f:
-                content = f.read().upper()
-            # Handle both short (2B89:FFFF) and zero-padded (00002B89:0000FFFF) formats
-            if ("2B89" in content and "FFFF" in content and
-                    ("US3000" in content or "HID_ID" in content)):
-                return f"/dev/{node}"
+                if is_us3000(f.read()):
+                    return f"/dev/{node}"
         except OSError:
             continue
     return None

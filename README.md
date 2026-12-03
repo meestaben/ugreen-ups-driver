@@ -123,7 +123,7 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 - Pure Python, no external dependencies beyond stdlib
 - hidraw via `HIDIOCGFEATURE` ioctl + `select()`/`read()` for interrupt stream
 - NUT protocol on configurable port (default `3494`)
-- Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for VID `2B89`
+- Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for an exact vendor and product ID match (`2B89:FFFF`)
 - Every stream report is processed as it arrives (about one a second). Feature reports are not read in normal running
 - A reading that fails its range check is withdrawn, not left at its last value. `dummy-ups` in NUT 2.8.0 keeps serving the last value of a withdrawn variable until it restarts, so the driver publishes a real reading wherever it has one (for example `input.voltage` falls to about 0.4V on battery; it is not removed)
 - Read-only: the driver only ever issues read requests to the UPS
