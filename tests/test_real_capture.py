@@ -42,6 +42,15 @@ class RealPacketPowerTest(unittest.TestCase):
         got = decoded(CHARGING)
         self.assertEqual((got["output.current"], got["ups.realpower"], got["ups.load"]), ("2.713", "51", "42"))
 
+    def test_runtime_estimates(self):
+        # charge x 26.5 Wh x 3600 / power, by hand:
+        #   mains     0.96 x 95400 / 45.806 = 1999
+        #   battery   0.95 x 95400 / 44.484 = 2037
+        #   charging  0.81 x 95400 / 50.890 = 1518
+        self.assertEqual(decoded(MAINS)["battery.runtime"], "1999")
+        self.assertEqual(decoded(BATTERY)["battery.runtime"], "2037")
+        self.assertEqual(decoded(CHARGING)["battery.runtime"], "1518")
+
     def test_power_does_not_jump_when_mains_is_cut(self):
         # The NAS draws the same whether the UPS is on mains or battery, so a
         # correct power reading is continuous across the cut at 14:51:45.

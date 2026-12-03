@@ -117,7 +117,6 @@ Feature report map:
 import os
 import sys
 import fcntl
-import struct
 import socket
 import threading
 import time
@@ -141,6 +140,12 @@ DRIVER_NAME   = "ugreen-hid-py"
 DRIVER_VER    = "0.1"
 
 NOMINAL_POWER_W = 120  # rated output, from the device label (12V 10A, 120W max)
+
+# Energy a full battery delivers at the output, in Wh. Measured on one unit at
+# a 43-47W load: 26.5 (March 2026, 100% -> 68%) and 27.1 (December 2026,
+# 96% -> 81%). The lower figure is used. It is about 60% of the 43.2Wh on the
+# nameplate, and has not been checked below 68% charge or at lighter loads.
+USABLE_ENERGY_WH = 26.5
 
 STALE_AFTER   = 10.0   # seconds without a stream report of known status before data is stale
 
@@ -250,16 +255,12 @@ def decode_status(fd):
 
     # Report 0x06: RemainingCapacity [1] and RunTimeToEmpty [2-5]
     # [1] = 0-100% SOC — fallback/cross-check alongside stream byte [43]
-    # [2-5] = RunTimeToEmpty LE u32 seconds; 0xFFFFFFFF = N/A (on mains)
+    # [2-5] = RunTimeToEmpty, not published: on battery it is always exactly
+    # 9 x the charge whatever the load, and on mains it reads 65535.
     r = get_feature_report(fd, 0x06)
     if r:
         if r[1] <= 100:
             updates["battery.charge"] = str(r[1])
-        rte = struct.unpack_from('<I', r, 2)[0]
-        # 0xFFFFFFFF = N/A (32-bit sentinel); 0xFFFF = N/A (16-bit sentinel
-        # returned by this device when on mains, zero-padded to 4 bytes)
-        if rte not in (0xFFFF, 0xFFFFFFFF):
-            updates["battery.runtime"] = str(rte)
 
     # Report 0x0C: AC/status block
     # Status is determined solely from stream byte[7] to avoid oscillation.
@@ -393,6 +394,7 @@ def decode_stream_report(data):
         updates["output.current"] = None
 
     # ups.realpower (W) and ups.load (% of the 120W rating)
+    power_w = None
     if updates["output.voltage"] is not None and updates["output.current"] is not None:
         power_w = out_mv * out_ma / 1e6
         updates["ups.realpower"] = str(round(power_w))
@@ -401,28 +403,15 @@ def decode_stream_report(data):
         updates["ups.realpower"] = None
         updates["ups.load"] = None
 
-    # -------------------------------------------------------------------------
-    # Mode-specific fields
-    # -------------------------------------------------------------------------
-
-    if mode in (0x26, 0x36):
-        # OL / OL CHRG — on mains
-
-        # Clear stale battery.runtime from any previous OB mode.
+    # battery.runtime: seconds the battery would last at the present load,
+    # as charge x usable energy / power. On mains it answers "if the mains
+    # failed now". The device offers nothing usable itself: [16-17], once
+    # published here, is the input voltage, and its standard runtime report
+    # (feature 0x06) is always exactly 9 x the charge whatever the load.
+    if power_w is not None and power_w >= 1 and charge <= 100:
+        updates["battery.runtime"] = str(int(charge / 100 * USABLE_ENERGY_WH * 3600 / power_w))
+    else:
         updates["battery.runtime"] = None
-
-    elif mode == 0x21:
-        # OB — on battery
-
-        # Withdrawn unless set again below, so a value that fails its range
-        # check cannot linger
-        updates["battery.runtime"] = None
-
-        # battery.runtime: [16-17] BE u16 seconds  (PROBABLE: countdown
-        # observed from ~7600s, rapidly settling as BMS re-estimates)
-        runtime_raw = (data[16] << 8) | data[17]
-        if runtime_raw > 0:
-            updates["battery.runtime"] = str(runtime_raw)
 
     return updates
 

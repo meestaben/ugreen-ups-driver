@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import ugreen_ups_driver as drv
 from tests.packets import stream_report
@@ -70,6 +71,27 @@ class DecodeStreamReportTest(unittest.TestCase):
                 self.assertIsNone(got.get("input.current"))
                 self.assertIsNone(got.get("battery.current"))
 
+    def test_runtime_is_remaining_usable_energy_over_present_power(self):
+        # 12 V x 5 A = 60 W. A full battery delivers 26.5 Wh: 26.5 * 3600 / 60 = 1590 s
+        for charge, want in [(100, "1590"), (50, "795"), (0, "0")]:
+            with self.subTest(charge=charge):
+                got = drv.decode_stream_report(stream_report(mode=0x21, output_mv=12000, output_ma=5000, charge=charge))
+                self.assertEqual(got["battery.runtime"], want)
+
+    def test_runtime_is_also_estimated_on_mains(self):
+        got = drv.decode_stream_report(stream_report(mode=0x26, output_mv=12000, output_ma=5000, charge=100))
+        self.assertEqual(got["battery.runtime"], "1590")
+
+    def test_runtime_ignores_the_input_voltage_field_once_mistaken_for_it(self):
+        early = drv.decode_stream_report(stream_report(mode=0x21, input_mv=11345, output_mv=12000))
+        settled = drv.decode_stream_report(stream_report(mode=0x21, input_mv=383, output_mv=12000))
+        self.assertEqual(early["battery.runtime"], settled["battery.runtime"])
+
+    def test_runtime_is_withdrawn_when_there_is_no_power_reading(self):
+        got = drv.decode_stream_report(stream_report(mode=0x21, output_mv=12000, output_ma=0))
+        self.assertIn("battery.runtime", got)
+        self.assertIsNone(got["battery.runtime"])
+
     def test_other_report_ids_are_ignored(self):
         data = bytearray(stream_report())
         data[0] = 0x06
@@ -77,6 +99,17 @@ class DecodeStreamReportTest(unittest.TestCase):
 
     def test_truncated_report_is_ignored(self):
         self.assertEqual(drv.decode_stream_report(stream_report()[:40]), {})
+
+
+class DecodeStatusTest(unittest.TestCase):
+    def test_device_runtime_report_is_not_published(self):
+        # Report 0x06 as captured on battery: charge 94, "runtime" 846, which is
+        # just 9 x the charge and does not respond to load.
+        reports = {0x01: bytes.fromhex("01300000"), 0x06: bytes.fromhex("065e4e030000")}
+        with mock.patch.object(drv, "get_feature_report", side_effect=lambda fd, report_id: reports[report_id].ljust(65, b"\0")):
+            got = drv.decode_status(fd=None)
+        self.assertEqual(got["battery.charge"], "94")
+        self.assertNotIn("battery.runtime", got)
 
 
 if __name__ == "__main__":
