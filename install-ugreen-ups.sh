@@ -12,6 +12,7 @@ set -e
 ###############################################################################
 ACTION="${1:-install}"
 INSTALL_PATH="${2:-/mnt/tank/system/ugreen-ups}"
+INSTALL_PATH="${INSTALL_PATH%/}"
 DRIVER_SCRIPT="ugreen_ups_driver.py"
 BIND_SCRIPT="find-and-bind-ups.sh"
 SERVICE_NAME="ugreen-ups-driver"
@@ -23,6 +24,8 @@ UPS_PORT="3494"
 UPS_DESC="UGREEN US3000"
 PASSWORD_FILE="$INSTALL_PATH/.upsmon-password"
 UDEV_RULE="/etc/udev/rules.d/99-ugreen-ups.rules"
+# Every file the installer creates in the install path; uninstall removes only these
+INSTALLED_FILES="$DRIVER_SCRIPT $BIND_SCRIPT $SERVICE_NAME.service ugreen-ups-init.sh .upsmon-password"
 
 ###############################################################################
 # HELPERS
@@ -44,6 +47,36 @@ check_install_path() {
         || error "Install path does not appear to be on a mounted pool: $INSTALL_PATH"
     mkdir -p "$INSTALL_PATH"
     info "Install path: $INSTALL_PATH"
+}
+
+# Uninstall deletes files, so the path must be a plain absolute path to a
+# directory inside a pool: no symlinks, no "..", and never a pool's own root.
+check_uninstall_path() {
+    local resolved
+    resolved=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$INSTALL_PATH")
+    [ "$resolved" = "$INSTALL_PATH" ] \
+        || error "Refusing to uninstall: '$INSTALL_PATH' is not a plain absolute path (it resolves to '$resolved')"
+    case "$INSTALL_PATH" in
+        /mnt/*/*) ;;
+        *) error "Refusing to uninstall: '$INSTALL_PATH' is not a directory inside a pool under /mnt" ;;
+    esac
+}
+
+# Remove the installer's own files, and the directory only if nothing else is in it
+remove_installed_files() {
+    local dir="$1" f
+    if [ ! -d "$dir" ]; then
+        info "Install directory $dir not found, nothing to remove"
+        return 0
+    fi
+    for f in $INSTALLED_FILES; do
+        rm -f -- "$dir/$f"
+    done
+    if rmdir -- "$dir" 2>/dev/null; then
+        info "Removed install directory $dir"
+    else
+        warn "Left $dir in place: it contains files this installer did not create"
+    fi
 }
 
 generate_password() {
@@ -89,7 +122,8 @@ confirm_proceed() {
 # UNINSTALL
 ###############################################################################
 do_uninstall() {
-    confirm_proceed "This will stop the UGREEN UPS driver, revert the TrueNAS UPS service configuration to factory defaults, and remove all installed files from $INSTALL_PATH."
+    check_uninstall_path
+    confirm_proceed "This will stop the UGREEN UPS driver, revert the TrueNAS UPS service configuration to factory defaults, and remove the driver's files from $INSTALL_PATH."
     info "Uninstalling UGREEN UPS driver"
 
     # Stop and disable our systemd service
@@ -179,11 +213,8 @@ do_uninstall() {
         info "Init script not registered, nothing to remove"
     fi
 
-    # Remove install directory
-    if [ -d "$INSTALL_PATH" ]; then
-        info "Removing install directory $INSTALL_PATH"
-        rm -rf "$INSTALL_PATH"
-    fi
+    # Remove installed files
+    remove_installed_files "$INSTALL_PATH"
 
     echo ""
     echo "================================================================"
@@ -436,10 +467,13 @@ INIT_EOF
 ###############################################################################
 # MAIN
 ###############################################################################
-check_root
+# Skipped when the script is sourced, so the tests can call single functions
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    check_root
 
-case "$ACTION" in
-    install)   do_install ;;
-    uninstall) do_uninstall ;;
-    *) error "Unknown action '$ACTION'. Usage: $0 [install|uninstall] [install_path]" ;;
-esac
+    case "$ACTION" in
+        install)   do_install ;;
+        uninstall) do_uninstall ;;
+        *) error "Unknown action '$ACTION'. Usage: $0 [install|uninstall] [install_path]" ;;
+    esac
+fi

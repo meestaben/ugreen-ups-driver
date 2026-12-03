@@ -220,6 +220,8 @@ chmod +x install-ugreen-ups.sh
 ./install-ugreen-ups.sh uninstall [/mnt/tank/system/ugreen-ups]
 ```
 
+Uninstall refuses any path that is not a plain directory inside a pool under `/mnt`. It deletes only the files the installer created and removes the directory only if nothing else is left in it.
+
 The installer:
 1. Copies driver files to install path (must be under `/mnt`)
 2. Writes `find-and-bind-ups.sh`, systemd service, and init script (all path-templated)
