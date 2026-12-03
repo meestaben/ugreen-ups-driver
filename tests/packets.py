@@ -1,0 +1,13 @@
+"""Synthetic 0x71 stream reports for tests. Offsets follow the README byte map."""
+
+
+def stream_report(mode=0x26, bus_mv=18800, battery_mv=16432,
+                  cells_mv=(4108, 4108, 4109, 4107), charge=100):
+    data = bytearray(64)
+    data[0] = 0x71
+    data[7] = mode
+    for offset, value in [(18, bus_mv), (22, battery_mv)] + list(zip((35, 37, 39, 41), cells_mv)):
+        data[offset] = value >> 8
+        data[offset + 1] = value & 0xFF
+    data[43] = charge
+    return bytes(data)
