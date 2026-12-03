@@ -1,3 +1,4 @@
+import datetime
 import os
 import tempfile
 import unittest
@@ -101,6 +102,32 @@ class UnknownStatusByteTest(unittest.TestCase):
     def test_known_status_bytes_do_not_warn(self):
         with self.assertNoLogs(level="WARNING"):
             drv.process_report(stream_report(mode=OB), self.debouncer)
+
+
+class CaptureTest(unittest.TestCase):
+    def test_every_raw_stream_report_is_written_as_timestamped_hex(self):
+        drv.state = drv.UPSState()
+        not_decoded = bytes([0x06]) + bytes(63)
+        sent = [stream_report(mode=OB), not_decoded]
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        os.set_blocking(r, False)
+        for report in sent:
+            os.write(w, report)
+        os.close(w)
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "capture.csv")
+            drv.capture = drv.CaptureLog(path)
+            self.addCleanup(setattr, drv, "capture", None)
+            with self.assertRaises(OSError):
+                drv.read_device(r)
+            with open(path) as f:
+                rows = [line.rstrip("\n").split(",") for line in f]
+
+        self.assertEqual([row[1:] for row in rows], [["stream", report.hex()] for report in sent])
+        for row in rows:
+            self.assertIsNotNone(datetime.datetime.fromisoformat(row[0]).tzinfo)
 
 
 class ReadReportsTest(unittest.TestCase):

@@ -125,6 +125,18 @@ python3 ugreen_ups_driver.py --port 3494
 upsc ugreen@localhost:3494   # via TrueNAS NUT relay
 ```
 
+### Capturing raw reports
+
+`--capture FILE` appends every raw report to `FILE`, one per line, as `UTC time,kind,hex`. `kind` is `stream` for interrupt reports and `feature` for feature reports; the first byte of the hex is the report ID. While capturing, the driver also reads feature reports `0x03`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18`, which it does not otherwise use.
+
+hidraw allows more than one reader, so a capture can run alongside the installed service on a spare port:
+
+```bash
+python3 ugreen_ups_driver.py --host 127.0.0.1 --port 3999 --capture /mnt/tank/system/ugreen-ups/capture.csv
+```
+
+The file grows by roughly 13 MB a day, so this is for test sessions and not for leaving on.
+
 ---
 
 ## TrueNAS Integration

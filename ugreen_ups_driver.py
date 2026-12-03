@@ -123,6 +123,7 @@ import threading
 import time
 import argparse
 import logging
+from datetime import datetime, timezone
 
 # HID constants
 VENDOR_ID  = 0x2b89
@@ -177,6 +178,26 @@ class UPSState:
 state = UPSState()
 
 
+class CaptureLog:
+    """Appends every raw report to a file as "UTC time,kind,hex" for analysis."""
+
+    def __init__(self, path):
+        self.file = open(path, "a", buffering=1)
+
+    def record(self, kind, data):
+        stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        self.file.write(f"{stamp},{kind},{bytes(data).hex()}\n")
+
+
+capture = None   # a CaptureLog when --capture is given
+
+# Feature reports read only while capturing, to help settle the byte map.
+# Meanings are from the HID report descriptor: 0x03 charger/converter status,
+# 0x07 [6] PercentLoad, 0x08 RemainingCapacityLimit, 0x0E output voltage,
+# 0x11 input voltage, 0x18 five 16-bit vendor values.
+CAPTURE_EXTRA_FEATURES = (0x03, 0x07, 0x08, 0x0E, 0x11, 0x18)
+
+
 # HID reader
 
 def find_hidraw():
@@ -202,7 +223,9 @@ def get_feature_report(fd, report_id):
     buf = bytearray(REPORT_SIZE)
     buf[0] = report_id
     try:
-        fcntl.ioctl(fd, HIDIOCGFEATURE(REPORT_SIZE), buf)
+        length = fcntl.ioctl(fd, HIDIOCGFEATURE(REPORT_SIZE), buf)
+        if capture:
+            capture.record("feature", buf[:length])
         return buf
     except OSError as e:
         logging.debug(f"GET_FEATURE 0x{report_id:02X} failed: {e}")
@@ -471,12 +494,17 @@ def read_device(fd):
     while True:
         # Stream reports arrive about once a second; handle each as it arrives
         for stream_data in read_reports(fd, timeout=1.5):
+            if capture:
+                capture.record("stream", stream_data)
             process_report(stream_data, debouncer)
 
         # Poll feature reports every ~10 seconds
         now = time.monotonic()
         if now >= next_feature_poll:
             publish(decode_status(fd))
+            if capture:
+                for report_id in CAPTURE_EXTRA_FEATURES:
+                    get_feature_report(fd, report_id)
             next_feature_poll = now + 10.0
 
 
@@ -658,6 +686,8 @@ def main():
     parser.add_argument("--low-battery", type=int, default=20, metavar="PERCENT",
                         help="Report low battery (LB) at or below this charge "
                              "while on battery (default: 20)")
+    parser.add_argument("--capture", metavar="FILE",
+                        help="Append every raw report to FILE as timestamped hex")
     parser.add_argument("--debug", action="store_true",
                         help="Enable debug logging")
     args = parser.parse_args()
@@ -668,6 +698,11 @@ def main():
     )
 
     state.vars["battery.charge.low"] = str(args.low_battery)
+
+    if args.capture:
+        global capture
+        capture = CaptureLog(args.capture)
+        logging.info(f"Capturing raw reports to {args.capture}")
 
     # Find hidraw device
     hidraw = args.hidraw or find_hidraw()
