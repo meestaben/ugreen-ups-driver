@@ -93,6 +93,11 @@ class UnknownStatusByteTest(unittest.TestCase):
         with self.assertNoLogs(level="WARNING"):
             drv.process_report(self.report, self.debouncer)
 
+    def test_report_with_unknown_status_byte_does_not_keep_data_fresh(self):
+        with self.assertLogs(level="WARNING"):
+            drv.process_report(self.report, self.debouncer)
+        self.assertEqual(drv.process_command("GET VAR ugreen battery.charge"), "ERR DATA-STALE")
+
     def test_known_status_bytes_do_not_warn(self):
         with self.assertNoLogs(level="WARNING"):
             drv.process_report(stream_report(mode=OB), self.debouncer)

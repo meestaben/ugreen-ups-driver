@@ -139,7 +139,7 @@ NUT_VERSION   = "2.8.0"
 DRIVER_NAME   = "ugreen-hid-py"
 DRIVER_VER    = "0.1"
 
-STALE_AFTER   = 10.0   # seconds without a stream report before data is reported stale
+STALE_AFTER   = 10.0   # seconds without a stream report of known status before data is stale
 
 # UPS state (shared between reader thread and server threads)
 class UPSState:
@@ -160,14 +160,14 @@ class UPSState:
             "battery.capacity":        "43",   # Wh — 4× INR18650-3000 in series = 3000mAh pack at 14.4V = 43.2Wh
                                                # ("12000mAh" is marketing sum of 4 cells; report 0x13 encoding unknown)
         }
-        self.last_report = None   # time.monotonic() of the last valid stream report
+        self.last_report = None   # time.monotonic() of the last stream report with a known status
 
     def mark_report_seen(self):
         with self.lock:
             self.last_report = time.monotonic()
 
     def snapshot(self):
-        """Copy of the variables, or None if no stream report has arrived recently."""
+        """Copy of the variables, or None if no stream report with a known status has arrived recently."""
         with self.lock:
             if self.last_report is None or time.monotonic() - self.last_report > STALE_AFTER:
                 return None
@@ -445,7 +445,8 @@ def process_report(data, debouncer):
     updates = decode_stream_report(data)
     if not updates:
         return
-    if "ups.status" in updates:
+    status_known = "ups.status" in updates
+    if status_known:
         with state.lock:
             charge = updates.get("battery.charge", state.vars.get("battery.charge"))
             low = int(state.vars["battery.charge.low"])
@@ -456,7 +457,10 @@ def process_report(data, debouncer):
         logging.warning(f"Unknown status byte 0x{data[7]:02X} — ups.status not updated. "
                         f"Report: {data.hex()}")
     publish(updates)
-    state.mark_report_seen()
+    # A report whose status byte is not understood must not keep an old
+    # ups.status looking current, so it does not count towards freshness.
+    if status_known:
+        state.mark_report_seen()
 
 
 def read_device(fd):

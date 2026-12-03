@@ -117,7 +117,7 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 - `None` value removes stale fields when mode changes (e.g. `input.voltage` absent in OB)
 - Status transitions debounced: 3 consecutive matching reads before publishing
 - Device loss (USB unplug, read error) closes the device and reconnects every 5 s, re-detecting the hidraw node each time
-- No invented defaults: answers `ERR DATA-STALE` until the first stream report arrives, and again if reports stop for more than 10 s
+- No invented defaults: answers `ERR DATA-STALE` until the first stream report arrives, and again if reports stop for more than 10 s. A report whose status byte is not one of the three known values is logged and does not count, so an unrecognised state shows up as lost communication instead of a frozen status
 
 **Usage:**
 ```bash
