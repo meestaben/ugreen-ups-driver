@@ -362,6 +362,10 @@ def decode_stream_report(data):
         if 8000 < v_raw < 25000:
             updates["input.voltage"] = f"{v_raw / 1000.0:.3f}"
         updates["output.voltage"] = None
+        # Withdrawn unless set again below, so a value from battery mode or
+        # one that fails its range check cannot linger
+        updates["battery.current"] = None
+        updates["ups.load"] = None
 
         # input.current: [24-25] BE u16 / 1000 A  (PLAUSIBLE: ~2.3A at 19V
         # = ~43W; consistent with idle NAS draw plus battery charging)
@@ -382,6 +386,12 @@ def decode_stream_report(data):
 
     elif mode == 0x21:
         # OB — on battery
+
+        # Withdrawn unless set again below, so a value that fails its range
+        # check cannot linger
+        updates["battery.current"] = None
+        updates["battery.runtime"] = None
+        updates["ups.load"] = None
 
         # output.voltage: [18-19] ÷ 1000  (PROBABLE: ~12.0V regulated DC to NAS)
         if 8000 < v_raw < 16000:

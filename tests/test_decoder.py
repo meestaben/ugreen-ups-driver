@@ -30,6 +30,23 @@ class DecodeStreamReportTest(unittest.TestCase):
         self.assertEqual(got["output.voltage"], "12.000")
         self.assertIsNone(got["input.voltage"])
 
+    def test_on_mains_the_battery_discharge_current_is_withdrawn(self):
+        got = drv.decode_stream_report(stream_report(mode=0x26))
+        self.assertIn("battery.current", got)
+        self.assertIsNone(got["battery.current"])
+
+    def test_on_mains_an_out_of_range_load_byte_withdraws_the_load(self):
+        got = drv.decode_stream_report(stream_report(mode=0x36, raw={30: 196}))
+        self.assertIn("ups.load", got)
+        self.assertIsNone(got["ups.load"])
+
+    def test_on_battery_values_that_fail_their_checks_are_withdrawn(self):
+        got = drv.decode_stream_report(stream_report(mode=0x21, raw={31: 200}))
+        for name in ("battery.current", "battery.runtime", "ups.load"):
+            with self.subTest(name=name):
+                self.assertIn(name, got)
+                self.assertIsNone(got[name])
+
     def test_other_report_ids_are_ignored(self):
         data = bytearray(stream_report())
         data[0] = 0x06

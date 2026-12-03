@@ -2,7 +2,8 @@
 
 
 def stream_report(mode=0x26, bus_mv=18800, battery_mv=16432,
-                  cells_mv=(4108, 4108, 4109, 4107), charge=100):
+                  cells_mv=(4108, 4108, 4109, 4107), charge=100, raw=None):
+    """raw: {offset: byte} applied last, for fields the named arguments do not cover."""
     data = bytearray(64)
     data[0] = 0x71
     data[7] = mode
@@ -10,4 +11,6 @@ def stream_report(mode=0x26, bus_mv=18800, battery_mv=16432,
         data[offset] = value >> 8
         data[offset + 1] = value & 0xFF
     data[43] = charge
+    for offset, value in (raw or {}).items():
+        data[offset] = value
     return bytes(data)
