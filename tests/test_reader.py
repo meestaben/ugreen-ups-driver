@@ -43,6 +43,37 @@ class ProcessReportTest(unittest.TestCase):
         self.assertEqual(status(), "ERR DATA-STALE")
 
 
+class LowBatteryTest(unittest.TestCase):
+    def setUp(self):
+        drv.state = drv.UPSState()
+        self.debouncer = drv.StatusDebouncer()
+
+    def feed(self, mode, *charges):
+        for charge in charges:
+            drv.process_report(stream_report(mode=mode, charge=charge), self.debouncer)
+
+    def test_on_battery_at_the_threshold_becomes_low_battery(self):
+        self.feed(OB, 20, 20, 20)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
+
+    def test_on_battery_above_the_threshold_is_not_low_battery(self):
+        self.feed(OB, 21, 21, 21, 21)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
+
+    def test_one_bad_charge_reading_does_not_trigger_low_battery(self):
+        self.feed(OB, 80, 0, 0, 80, 0, 0, 80)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
+
+    def test_low_charge_on_mains_is_not_low_battery(self):
+        self.feed(OL, 5, 5, 5, 5)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OL"')
+
+    def test_threshold_comes_from_battery_charge_low(self):
+        drv.state.vars["battery.charge.low"] = "50"
+        self.feed(OB, 45, 45, 45)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
+
+
 class ReadReportsTest(unittest.TestCase):
     def setUp(self):
         self.r, self.w = os.pipe()

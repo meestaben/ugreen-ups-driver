@@ -389,15 +389,20 @@ def decode_stream_report(data):
 
 class StatusDebouncer:
     """Require 3 consecutive identical readings before publishing a status
-    change, to avoid oscillation alerts. The first reading is published at once."""
+    change, to avoid oscillation alerts. The first reading is published at once.
+
+    The device's stream never signals low battery itself, so "OB LB" is
+    published once it has been on battery with a low charge for 3 readings.
+    """
     DEBOUNCE = 3
 
     def __init__(self):
         self.status = None
         self.candidate = None
         self.count = 0
+        self.low_count = 0
 
-    def update(self, reading):
+    def update(self, reading, low_battery=False):
         """Take the status decoded from one report; return the status to publish."""
         if self.status is None or reading == self.status:
             self.status = reading
@@ -412,6 +417,10 @@ class StatusDebouncer:
             self.count = 1
         if self.status != reading:
             logging.debug(f"Status debounce: {reading} ({self.count}/{self.DEBOUNCE})")
+
+        self.low_count = self.low_count + 1 if self.status == "OB" and low_battery else 0
+        if self.low_count >= self.DEBOUNCE:
+            return "OB LB"
         return self.status
 
 
@@ -434,7 +443,11 @@ def process_report(data, debouncer):
     if not updates:
         return
     if "ups.status" in updates:
-        updates["ups.status"] = debouncer.update(updates["ups.status"])
+        with state.lock:
+            charge = updates.get("battery.charge", state.vars.get("battery.charge"))
+            low = int(state.vars["battery.charge.low"])
+        updates["ups.status"] = debouncer.update(
+            updates["ups.status"], low_battery=charge is not None and int(charge) <= low)
     publish(updates)
     state.mark_report_seen()
 
@@ -631,6 +644,9 @@ def main():
                         help="TCP port for NUT protocol (default: 3493)")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--low-battery", type=int, default=20, metavar="PERCENT",
+                        help="Report low battery (LB) at or below this charge "
+                             "while on battery (default: 20)")
     parser.add_argument("--debug", action="store_true",
                         help="Enable debug logging")
     args = parser.parse_args()
@@ -639,6 +655,8 @@ def main():
         level=logging.DEBUG if args.debug else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s"
     )
+
+    state.vars["battery.charge.low"] = str(args.low_battery)
 
     # Find hidraw device
     hidraw = args.hidraw or find_hidraw()
