@@ -54,5 +54,47 @@ class RemoveInstalledFilesTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.dir), ["capture.csv"])
 
 
+class DriverListTest(unittest.TestCase):
+    ENTRY = '"UGREEN"\t"ups"\t"1"\t"US3000"\t""\t"dummy-ups"\n'
+
+    def driver_list(self, content, mode):
+        f = tempfile.NamedTemporaryFile("w", delete=False)
+        self.addCleanup(os.unlink, f.name)
+        f.write(content)
+        f.close()
+        os.chmod(f.name, mode)
+        return f.name
+
+    def can_register(self, content, mode):
+        path = self.driver_list(content, mode)
+        return run(f'NUT_DRIVER_LIST="{path}"; can_register_driver').returncode == 0
+
+    def test_writable_list_can_take_the_entry(self):
+        self.assertTrue(self.can_register('"APC"\t"ups"\t"1"\t"Back-UPS"\t""\t"usbhid-ups"\n', 0o644))
+
+    def test_read_only_list_already_holding_the_entry_is_enough(self):
+        self.assertTrue(self.can_register(self.ENTRY, 0o444))
+
+    def test_read_only_list_without_the_entry_cannot_register(self):
+        self.assertFalse(self.can_register('"APC"\t"ups"\t"1"\t"Back-UPS"\t""\t"usbhid-ups"\n', 0o444))
+
+
+class ExistingConfigTest(unittest.TestCase):
+    def is_ours(self, config_json):
+        return subprocess.run(
+            ["bash", "-c", 'source "$1" install; ups_config_is_ours', "test", SCRIPT],
+            input=config_json, capture_output=True, text=True,
+        ).returncode == 0
+
+    def test_config_pointing_at_this_driver_is_ours(self):
+        self.assertTrue(self.is_ours('{"driver": "dummy-ups$US3000", "port": "ugreen@localhost:3494"}'))
+
+    def test_config_for_another_driver_is_not_ours(self):
+        self.assertFalse(self.is_ours('{"driver": "usbhid-ups$Back-UPS", "port": "auto"}'))
+
+    def test_unreadable_config_is_not_ours(self):
+        self.assertFalse(self.is_ours(""))
+
+
 if __name__ == "__main__":
     unittest.main()

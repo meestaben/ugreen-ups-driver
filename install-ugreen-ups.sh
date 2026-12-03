@@ -79,6 +79,22 @@ remove_installed_files() {
     fi
 }
 
+# TrueNAS only accepts a UPS driver that is listed in the NUT driver list. True
+# if dummy-ups is already listed or can be added. On releases where /usr is
+# read-only (seen on 25.10) the list cannot be changed.
+can_register_driver() {
+    grep -q "$NUT_DRIVER_GREP" "$NUT_DRIVER_LIST" 2>/dev/null || [ -w "$NUT_DRIVER_LIST" ]
+}
+
+# Reads `midclt call ups.config` JSON on stdin. True if the TrueNAS UPS service
+# already points at this driver.
+ups_config_is_ours() {
+    python3 -c '
+import json, sys
+sys.exit(0 if json.load(sys.stdin).get("port") == sys.argv[1] else 1)
+' "${UPS_IDENTIFIER}@localhost:${UPS_PORT}" 2>/dev/null
+}
+
 generate_password() {
     tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32
 }
@@ -123,6 +139,10 @@ confirm_proceed() {
 ###############################################################################
 do_uninstall() {
     check_uninstall_path
+    if ! can_register_driver; then
+        warn "$NUT_DRIVER_LIST is read-only and does not list dummy-ups."
+        warn "After uninstalling, this installer will NOT be able to configure the TrueNAS UPS service again."
+    fi
     confirm_proceed "This will stop the UGREEN UPS driver, revert the TrueNAS UPS service configuration to factory defaults, and remove the driver's files from $INSTALL_PATH."
     info "Uninstalling UGREEN UPS driver"
 
@@ -348,7 +368,7 @@ NUT_DRIVER_GREP="${NUT_DRIVER_GREP}"
 NUT_DRIVER_ENTRY="${NUT_DRIVER_ENTRY}"
 
 # Patch dummy-ups into NUT driver list if missing (wiped by TrueNAS updates)
-if ! grep -q "\$NUT_DRIVER_GREP" "\$NUT_DRIVER_LIST" 2>/dev/null; then
+if ! grep -q "\$NUT_DRIVER_GREP" "\$NUT_DRIVER_LIST" 2>/dev/null && [ -w "\$NUT_DRIVER_LIST" ]; then
     printf "\$NUT_DRIVER_ENTRY\n" >> "\$NUT_DRIVER_LIST"
     logger -t ugreen-ups "Patched dummy-ups entry into \$NUT_DRIVER_LIST"
 fi
@@ -362,7 +382,7 @@ udevadm control --reload-rules && udevadm trigger
 cp "\${INSTALL_PATH}/\${SERVICE_NAME}.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable "\$SERVICE_NAME"
-systemctl start "\$SERVICE_NAME"
+systemctl restart "\$SERVICE_NAME"
 
 logger -t ugreen-ups "UGREEN UPS driver init complete"
 INIT_EOF
@@ -374,9 +394,11 @@ INIT_EOF
     info "Patching NUT driver list"
     if grep -q "$NUT_DRIVER_GREP" "$NUT_DRIVER_LIST" 2>/dev/null; then
         info "dummy-ups entry already present in $NUT_DRIVER_LIST"
-    else
+    elif can_register_driver; then
         printf "$NUT_DRIVER_ENTRY\n" >> "$NUT_DRIVER_LIST"
         info "Added dummy-ups entry to $NUT_DRIVER_LIST"
+    else
+        warn "$NUT_DRIVER_LIST is read-only — cannot add the dummy-ups entry"
     fi
 
     #--------------------------------------------------------------------------
@@ -395,6 +417,9 @@ INIT_EOF
     #--------------------------------------------------------------------------
     # STEP 7: Configure TrueNAS UPS service via middleware API
     #--------------------------------------------------------------------------
+    if midclt call ups.config 2>/dev/null | ups_config_is_ours; then
+        info "TrueNAS UPS service already configured for this driver — leaving it unchanged"
+    else
     info "Configuring TrueNAS UPS service via middleware API"
     ups_payload='{
         "identifier": "'"${UPS_IDENTIFIER}"'",
@@ -410,7 +435,8 @@ INIT_EOF
         "powerdown": false
     }'
     midclt call ups.update "$ups_payload" > /dev/null && info "TrueNAS UPS service configured" \
-      || warn "Middleware API call failed — configure UPS service manually in TrueNAS UI"
+      || warn "Middleware API call failed — TrueNAS rejects dummy-ups unless it is in $NUT_DRIVER_LIST"
+    fi
 
     # Enable start on boot and start the TrueNAS UPS service
     UPS_SERVICE_ID=$(get_ups_service_id)

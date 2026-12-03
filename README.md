@@ -270,6 +270,7 @@ In OB mode, `input.voltage` and `input.current` are absent and `output.voltage` 
 2. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 3. **battery.voltage.nominal** - set to `14` (3.6V/cell × 4 per teardown); actual full charge reads ~16.4V, so this is conservative
 4. **[20-21] unknown** - near-zero in OB (~0.04A), ~3.0A in OL/OL_CHRG; likely a second current measurement but relationship to `[24-25]` unclear; not currently published
+5. **Read-only `/usr` (seen on TrueNAS 25.10)** - TrueNAS only accepts a UPS driver that appears in `/usr/share/nut/driver.list`, and on releases where `/usr` is read-only the installer cannot add the `dummy-ups` entry. An installation that was configured before `/usr` became read-only keeps working, and re-running `install` upgrades it in place without touching the TrueNAS UPS configuration. A fresh install cannot configure the UPS service, and after an `uninstall` the installer cannot set it up again.
 
 ---
 
