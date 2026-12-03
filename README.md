@@ -75,7 +75,7 @@ Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They a
 
 `battery.current` is `[29-30]` minus `[31-32]`; in 6,399 captured reports the two were never both non-zero. Two checks support the scale. After the December cut the recharge returned 388mAh (0.71A for 33 minutes) against about 417mAh drawn, within 7%. And the step in battery voltage when each current starts or stops gives the same pack resistance, about 100mΩ: 370mV at 3.7A when the cut began, 70mV at 0.71A when charging ended.
 
-Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4× SunPower INR18650-3000 NMC in series). `battery.voltage.nominal` = `14` (3.6V/cell × 4). The UGREEN "12000 mAh" figure is the sum of all four individual cell capacities.
+Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4× SunPower INR18650-3000 NMC in series). `battery.voltage.nominal` = `14` (3.6V/cell × 4) and `battery.capacity` = `3` (Ah; the pack is 3000mAh at 14.4V, 43.2Wh). The UGREEN "12000 mAh" figure is the sum of all four individual cell capacities.
 
 ### Computed values
 
@@ -258,7 +258,7 @@ journalctl -u ugreen-ups-driver -f
 
 Expected example output from `upsc` (on mains):
 ```
-battery.capacity: 43
+battery.capacity: 3
 battery.cell.1.voltage: 4.099
 battery.cell.2.voltage: 4.099
 battery.cell.3.voltage: 4.097
@@ -306,11 +306,10 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 1. **Runtime estimate is calibrated on one unit** - the 26.5Wh figure behind `battery.runtime` comes from two partial discharges at 43-47W. It has not been checked below 68% charge, at lighter loads, or on a second unit.
 2. **Behaviour near empty is unknown** - no capture goes below 68% charge, so the device's own low-battery flag (feature report `0x01`, threshold 20%) and whatever the UPS does as it runs out have never been observed. The driver's `OB LB` comes from the charge level alone.
 3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
-4. **`battery.capacity` unit** - published as `43` (Wh); NUT defines this variable in Ah.
-5. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
-6. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values, but neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
-7. **Undecoded bytes** - `[8-13]`, `[26]`, `[44]` in the table above.
-8. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
+4. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
+5. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values, but neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
+6. **Undecoded bytes** - `[8-13]`, `[26]`, `[44]` in the table above.
+7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
 ---
 

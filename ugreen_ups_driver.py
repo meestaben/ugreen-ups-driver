@@ -78,8 +78,8 @@ Not decoded:
     of the battery current fields [29-30] and [31-32].
 
     Hardware (per teardown): 4x SunPower INR18650-3000 (NMC, 3000mAh) in series.
-    battery.voltage.nominal = "14" (3.6V/cell x 4). battery.capacity = "43" Wh
-    (3000mAh x 14.4V); the UGREEN "12000mAh" figure sums the four cells.
+    battery.voltage.nominal = "14" (3.6V/cell x 4). battery.capacity = "3" Ah
+    (a 3000mAh pack, 43.2Wh); the UGREEN "12000mAh" figure sums the four cells.
 
 Feature report map (meanings from the HID report descriptor). None is read in
 normal running; --capture records the first eight for analysis.
@@ -153,8 +153,9 @@ class UPSState:
             "battery.voltage.nominal": "14",   # 4S Li-ion nominal — 4× INR18650-3000 in series, 3.6V/cell × 4 = 14.4V
             "output.voltage.nominal":  "12",   # DC output to NAS (confirmed label on device)
             "ups.realpower.nominal":   str(NOMINAL_POWER_W),
-            "battery.capacity":        "43",   # Wh — 4× INR18650-3000 in series = 3000mAh pack at 14.4V = 43.2Wh
-                                               # ("12000mAh" is marketing sum of 4 cells; report 0x13 encoding unknown)
+            "battery.capacity":        "3",    # Ah, as NUT defines it — 4× INR18650-3000 in series is a
+                                               # 3000mAh pack at 14.4V (43.2Wh); the "12000mAh" on the
+                                               # label sums the four cells
         }
         self.last_report = None   # time.monotonic() of the last stream report with a known status
 

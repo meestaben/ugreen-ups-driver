@@ -43,6 +43,11 @@ class ProcessCommandTest(unittest.TestCase):
         self.assertEqual(drv.process_command("GET VAR ugreen ups.realpower.nominal"),
                          'VAR ugreen ups.realpower.nominal "120"')
 
+    def test_battery_capacity_is_in_amp_hours(self):
+        # NUT defines battery.capacity in Ah; the pack is 3000mAh at 14.4V
+        drv.state.mark_report_seen()
+        self.assertEqual(drv.process_command("GET VAR ugreen battery.capacity"), 'VAR ugreen battery.capacity "3"')
+
     def test_no_instant_commands_are_advertised(self):
         self.assertEqual(
             drv.process_command("LIST CMD ugreen"),
