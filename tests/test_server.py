@@ -38,6 +38,11 @@ class ProcessCommandTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(drv.process_command(f"GET VAR ugreen {name}"), "ERR VAR-NOT-SUPPORTED")
 
+    def test_nominal_power_is_the_120_watt_rating(self):
+        drv.state.mark_report_seen()
+        self.assertEqual(drv.process_command("GET VAR ugreen ups.realpower.nominal"),
+                         'VAR ugreen ups.realpower.nominal "120"')
+
     def test_no_instant_commands_are_advertised(self):
         self.assertEqual(
             drv.process_command("LIST CMD ugreen"),

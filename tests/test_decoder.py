@@ -43,22 +43,32 @@ class DecodeStreamReportTest(unittest.TestCase):
         self.assertIsNone(got["input.voltage"])
         self.assertIsNone(got["output.voltage"])
 
-    def test_on_mains_the_battery_discharge_current_is_withdrawn(self):
-        got = drv.decode_stream_report(stream_report(mode=0x26))
-        self.assertIn("battery.current", got)
-        self.assertIsNone(got["battery.current"])
+    def test_output_current_power_and_load_come_from_output_voltage_and_current(self):
+        for mode in (0x26, 0x36, 0x21):
+            with self.subTest(mode=hex(mode)):
+                got = drv.decode_stream_report(stream_report(mode=mode, output_mv=12000, output_ma=5000))
+                self.assertEqual(got["output.current"], "5.000")
+                self.assertEqual(got["ups.realpower"], "60")   # 12 V x 5 A
+                self.assertEqual(got["ups.load"], "50")        # 60 W of the 120 W rating
 
-    def test_on_mains_an_out_of_range_load_byte_withdraws_the_load(self):
-        got = drv.decode_stream_report(stream_report(mode=0x36, raw={30: 196}))
-        self.assertIn("ups.load", got)
-        self.assertIsNone(got["ups.load"])
+    def test_load_ignores_the_bytes_once_mistaken_for_it(self):
+        plain = drv.decode_stream_report(stream_report(mode=0x26))
+        other = drv.decode_stream_report(stream_report(mode=0x26, raw={30: 196, 31: 14}))
+        self.assertEqual(other["ups.load"], plain["ups.load"])
 
-    def test_on_battery_values_that_fail_their_checks_are_withdrawn(self):
-        got = drv.decode_stream_report(stream_report(mode=0x21, input_mv=0, raw={31: 200}))
-        for name in ("battery.current", "battery.runtime", "ups.load"):
+    def test_power_readings_are_withdrawn_without_a_valid_current(self):
+        got = drv.decode_stream_report(stream_report(mode=0x21, output_mv=12000, output_ma=0))
+        for name in ("output.current", "ups.realpower", "ups.load"):
             with self.subTest(name=name):
                 self.assertIn(name, got)
                 self.assertIsNone(got[name])
+
+    def test_field_24_25_is_no_longer_published_under_its_old_names(self):
+        for mode in (0x26, 0x21):
+            with self.subTest(mode=hex(mode)):
+                got = drv.decode_stream_report(stream_report(mode=mode))
+                self.assertIsNone(got.get("input.current"))
+                self.assertIsNone(got.get("battery.current"))
 
     def test_other_report_ids_are_ignored(self):
         data = bytearray(stream_report())

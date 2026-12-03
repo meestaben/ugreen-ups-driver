@@ -25,6 +25,33 @@ class RealPacketVoltageTest(unittest.TestCase):
         self.assertEqual((got["input.voltage"], got["output.voltage"]), ("18.853", "18.758"))
 
 
+class RealPacketPowerTest(unittest.TestCase):
+    # Expected values worked out by hand from the raw fields:
+    #   mains     18796 mV x 2437 mA = 45.8 W
+    #   battery   12000 mV x 3707 mA = 44.5 W
+    #   charging  18758 mV x 2713 mA = 50.9 W
+    def test_on_mains(self):
+        got = decoded(MAINS)
+        self.assertEqual((got["output.current"], got["ups.realpower"], got["ups.load"]), ("2.437", "46", "38"))
+
+    def test_on_battery(self):
+        got = decoded(BATTERY)
+        self.assertEqual((got["output.current"], got["ups.realpower"], got["ups.load"]), ("3.707", "44", "37"))
+
+    def test_while_charging(self):
+        got = decoded(CHARGING)
+        self.assertEqual((got["output.current"], got["ups.realpower"], got["ups.load"]), ("2.713", "51", "42"))
+
+    def test_power_does_not_jump_when_mains_is_cut(self):
+        # The NAS draws the same whether the UPS is on mains or battery, so a
+        # correct power reading is continuous across the cut at 14:51:45.
+        power = {stamp[11:19]: int(drv.decode_stream_report(report)["ups.realpower"])
+                 for stamp, report in stream_reports()}
+        before = [power[t] for t in ("14:51:40", "14:51:41", "14:51:42", "14:51:43", "14:51:44")]
+        after = [power[t] for t in ("14:51:55", "14:51:56", "14:51:57", "14:51:58", "14:51:59")]
+        self.assertLessEqual(max(before + after) - min(before + after), 4)
+
+
 class MainsCutReplayTest(unittest.TestCase):
     def setUp(self):
         drv.state = drv.UPSState()

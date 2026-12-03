@@ -140,6 +140,8 @@ NUT_VERSION   = "2.8.0"
 DRIVER_NAME   = "ugreen-hid-py"
 DRIVER_VER    = "0.1"
 
+NOMINAL_POWER_W = 120  # rated output, from the device label (12V 10A, 120W max)
+
 STALE_AFTER   = 10.0   # seconds without a stream report of known status before data is stale
 
 # UPS state (shared between reader thread and server threads)
@@ -158,6 +160,7 @@ class UPSState:
             "battery.charge.low":      "40",   # overridden by --low-battery
             "battery.voltage.nominal": "14",   # 4S Li-ion nominal — 4× INR18650-3000 in series, 3.6V/cell × 4 = 14.4V
             "output.voltage.nominal":  "12",   # DC output to NAS (confirmed label on device)
+            "ups.realpower.nominal":   str(NOMINAL_POWER_W),
             "battery.capacity":        "43",   # Wh — 4× INR18650-3000 in series = 3000mAh pack at 14.4V = 43.2Wh
                                                # ("12000mAh" is marketing sum of 4 cells; report 0x13 encoding unknown)
         }
@@ -370,27 +373,40 @@ def decode_stream_report(data):
         updates["output.voltage"] = None
 
     # -------------------------------------------------------------------------
+    # Load. Same fields in every mode.
+    # -------------------------------------------------------------------------
+
+    # output.current: [24-25] BE u16 mA, the current delivered to the NAS.
+    # output voltage x this current is the load power: across a real mains cut
+    # it read 45.5W in the minute before and 45.6W in the minute after, while
+    # the NAS's draw was unchanged. (Earlier versions published this field as
+    # input.current on mains and battery.current on battery.)
+    #
+    # Not used: [20-21] is the same current on mains at a scale about 25%
+    # higher, and byte [28] is the firmware's own watts figure, which uses
+    # [20-21] on mains and so jumps at a cut. Bytes [30] and [31], once taken
+    # for load %, are halves of the 16-bit fields [29-30] and [31-32].
+    out_ma = (data[24] << 8) | data[25]
+    if 0 < out_ma < 20000:
+        updates["output.current"] = f"{out_ma / 1000.0:.3f}"
+    else:
+        updates["output.current"] = None
+
+    # ups.realpower (W) and ups.load (% of the 120W rating)
+    if updates["output.voltage"] is not None and updates["output.current"] is not None:
+        power_w = out_mv * out_ma / 1e6
+        updates["ups.realpower"] = str(round(power_w))
+        updates["ups.load"] = str(round(power_w / NOMINAL_POWER_W * 100))
+    else:
+        updates["ups.realpower"] = None
+        updates["ups.load"] = None
+
+    # -------------------------------------------------------------------------
     # Mode-specific fields
     # -------------------------------------------------------------------------
 
     if mode in (0x26, 0x36):
         # OL / OL CHRG — on mains
-
-        # Withdrawn unless set again below, so a value from battery mode or
-        # one that fails its range check cannot linger
-        updates["battery.current"] = None
-        updates["ups.load"] = None
-
-        # input.current: [24-25] BE u16 / 1000 A  (PLAUSIBLE: ~2.3A at 19V
-        # = ~43W; consistent with idle NAS draw plus battery charging)
-        in_i_raw = (data[24] << 8) | data[25]
-        if 0 < in_i_raw < 10000:
-            updates["input.current"] = f"{in_i_raw / 1000.0:.3f}"
-
-        # ups.load: byte [30] raw %  (PROBABLE: ~11-15% at idle NAS; input-side load)
-        load = data[30]
-        if 0 <= load <= 100:
-            updates["ups.load"] = str(load)
 
         # Clear stale battery.runtime from any previous OB mode.
         updates["battery.runtime"] = None
@@ -400,29 +416,13 @@ def decode_stream_report(data):
 
         # Withdrawn unless set again below, so a value that fails its range
         # check cannot linger
-        updates["battery.current"] = None
         updates["battery.runtime"] = None
-        updates["ups.load"] = None
-
-        updates["input.current"] = None
 
         # battery.runtime: [16-17] BE u16 seconds  (PROBABLE: countdown
         # observed from ~7600s, rapidly settling as BMS re-estimates)
         runtime_raw = (data[16] << 8) | data[17]
         if runtime_raw > 0:
             updates["battery.runtime"] = str(runtime_raw)
-
-        # ups.load: byte [31] raw %  (PROBABLE: 14% observed in OB at idle NAS load;
-        # firmware swaps field from [30] in OL/OL_CHRG to [31] in OB)
-        load = data[31]
-        if 0 <= load <= 100:
-            updates["ups.load"] = str(load)
-
-        # battery.current: [24-25] BE u16 / 1000 A discharge  (PLAUSIBLE:
-        # 3.5-3.7A observed; ~57W at 16V is consistent with idle NAS load)
-        batt_i_raw = (data[24] << 8) | data[25]
-        if 0 < batt_i_raw < 20000:
-            updates["battery.current"] = f"{batt_i_raw / 1000.0:.3f}"
 
     return updates
 
