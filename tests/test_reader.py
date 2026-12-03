@@ -43,6 +43,29 @@ class ProcessReportTest(unittest.TestCase):
         self.assertEqual(status(), "ERR DATA-STALE")
 
 
+class ReadReportsTest(unittest.TestCase):
+    def setUp(self):
+        self.r, self.w = os.pipe()
+        self.addCleanup(os.close, self.r)
+        os.set_blocking(self.r, False)
+
+    def test_returns_every_queued_report_in_order(self):
+        sent = [stream_report(charge=c) for c in (90, 89, 88)]
+        for report in sent:
+            os.write(self.w, report)
+        self.addCleanup(os.close, self.w)
+        self.assertEqual(drv.read_reports(self.r, timeout=0), sent)
+
+    def test_returns_nothing_when_no_report_arrives_in_time(self):
+        self.addCleanup(os.close, self.w)
+        self.assertEqual(drv.read_reports(self.r, timeout=0), [])
+
+    def test_closed_device_is_an_os_error(self):
+        os.close(self.w)
+        with self.assertRaises(OSError):
+            drv.read_reports(self.r, timeout=0)
+
+
 class DeviceLossTest(unittest.TestCase):
     def setUp(self):
         drv.state = drv.UPSState()
@@ -51,10 +74,11 @@ class DeviceLossTest(unittest.TestCase):
         r, w = os.pipe()
         self.addCleanup(os.close, r)
         os.set_blocking(r, False)
-        os.write(w, stream_report(mode=OB))
+        for mode in (OL, OB, OB, OB):
+            os.write(w, stream_report(mode=mode))
         os.close(w)
         with self.assertRaises(OSError):
-            drv.read_device(r, poll_interval=0)
+            drv.read_device(r)
         self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
 
     def test_device_is_detected_again_on_each_connect(self):
@@ -63,13 +87,13 @@ class DeviceLossTest(unittest.TestCase):
             f.flush()
             with mock.patch.object(drv, "find_hidraw", return_value=f.name):
                 with self.assertRaises(OSError):
-                    drv.connect_and_read(None, poll_interval=0)
+                    drv.connect_and_read(None)
         self.assertEqual(status(), 'VAR ugreen ups.status "OB"')
 
     def test_missing_device_is_an_os_error(self):
         with mock.patch.object(drv, "find_hidraw", return_value=None):
             with self.assertRaises(OSError):
-                drv.connect_and_read(None, poll_interval=0)
+                drv.connect_and_read(None)
 
 
 if __name__ == "__main__":

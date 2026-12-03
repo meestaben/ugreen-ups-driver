@@ -252,22 +252,26 @@ def decode_status(fd):
     return updates
 
 
-def read_interrupt(fd, timeout_ms=200):
-    """Read one interrupt report from EP1 IN (report ID 0x71).
+def read_reports(fd, timeout):
+    """Wait up to timeout seconds for stream reports and return all that are queued.
 
-    Returns None on timeout. Raises OSError if the device has gone away.
+    Taking everything that is queued keeps the driver from falling behind the
+    device. Raises OSError if the device has gone away.
     """
     import select
-    rlist, _, _ = select.select([fd], [], [], timeout_ms / 1000.0)
-    if not rlist:
-        return None
-    try:
-        data = os.read(fd, 64)
-    except BlockingIOError:
-        return None
-    if not data:
-        raise OSError("hidraw device closed")
-    return data
+    rlist, _, _ = select.select([fd], [], [], timeout)
+    reports = []
+    while rlist:
+        try:
+            data = os.read(fd, 64)
+        except BlockingIOError:
+            break
+        if not data:
+            if reports:
+                break   # hand over what arrived; the next call reports the loss
+            raise OSError("hidraw device closed")
+        reports.append(data)
+    return reports
 
 
 def decode_stream_report(data):
@@ -435,27 +439,24 @@ def process_report(data, debouncer):
     state.mark_report_seen()
 
 
-def read_device(fd, poll_interval):
+def read_device(fd):
     """Read and publish reports from an open hidraw device until it fails."""
-    feature_countdown = 0
+    next_feature_poll = 0.0
     debouncer = StatusDebouncer()
 
     while True:
-        # Read interrupt report (fast path, ~1s cadence from device)
-        stream_data = read_interrupt(fd, timeout_ms=1500)
-        if stream_data:
+        # Stream reports arrive about once a second; handle each as it arrives
+        for stream_data in read_reports(fd, timeout=1.5):
             process_report(stream_data, debouncer)
 
         # Poll feature reports every ~10 seconds
-        feature_countdown -= poll_interval
-        if feature_countdown <= 0:
+        now = time.monotonic()
+        if now >= next_feature_poll:
             publish(decode_status(fd))
-            feature_countdown = 10.0
-
-        time.sleep(poll_interval)
+            next_feature_poll = now + 10.0
 
 
-def connect_and_read(hidraw_path, poll_interval):
+def connect_and_read(hidraw_path):
     """Open the device and read from it until it fails (raises OSError).
 
     With no explicit path the device is detected afresh on every call, because
@@ -467,16 +468,16 @@ def connect_and_read(hidraw_path, poll_interval):
     fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
     logging.info(f"Opened {path}")
     try:
-        read_device(fd, poll_interval)
+        read_device(fd)
     finally:
         os.close(fd)
 
 
-def hid_reader_loop(hidraw_path, poll_interval=2.0):
+def hid_reader_loop(hidraw_path):
     """Main HID polling loop — runs in a background thread."""
     while True:
         try:
-            connect_and_read(hidraw_path, poll_interval)
+            connect_and_read(hidraw_path)
         except OSError as e:
             logging.warning(f"HID error: {e} — retrying in 5s")
         except Exception as e:
@@ -630,8 +631,6 @@ def main():
                         help="TCP port for NUT protocol (default: 3493)")
     parser.add_argument("--host", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
-    parser.add_argument("--poll", type=float, default=1.0,
-                        help="Poll interval in seconds (default: 2.0)")
     parser.add_argument("--debug", action="store_true",
                         help="Enable debug logging")
     args = parser.parse_args()
@@ -654,7 +653,7 @@ def main():
     # Start HID reader thread
     reader = threading.Thread(
         target=hid_reader_loop,
-        args=(args.hidraw, args.poll),
+        args=(args.hidraw,),
         daemon=True,
         name="hid-reader"
     )

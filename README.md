@@ -112,7 +112,7 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 - hidraw via `HIDIOCGFEATURE` ioctl + `select()`/`read()` for interrupt stream
 - NUT protocol on configurable port (default `3494`)
 - Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for VID `2B89`
-- Stream polled every 1s, feature reports every 10s
+- Every stream report is processed as it arrives (about one a second); feature reports polled every 10s
 - `None` value removes stale fields when mode changes (e.g. `input.voltage` absent in OB)
 - Status transitions debounced: 3 consecutive matching reads before publishing
 - Device loss (USB unplug, read error) closes the device and reconnects every 5 s, re-detecting the hidraw node each time
