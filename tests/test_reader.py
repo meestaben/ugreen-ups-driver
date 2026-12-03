@@ -86,6 +86,51 @@ class LowBatteryTest(unittest.TestCase):
         self.assertEqual(status(), 'VAR ugreen ups.status "OB LB"')
 
 
+class ReplaceBatteryTest(unittest.TestCase):
+    def setUp(self):
+        drv.state = drv.UPSState()
+        self.debouncer = drv.StatusDebouncer()
+
+    def test_flag_adds_rb_to_the_status(self):
+        drv.process_report(stream_report(mode=OL, raw={46: 0xB1}), self.debouncer)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OL RB"')
+
+    def test_rb_follows_low_battery(self):
+        for _ in range(3):
+            drv.process_report(stream_report(mode=OB, charge=30, raw={46: 0xB0}), self.debouncer)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OB LB RB"')
+
+    def test_no_flag_no_rb(self):
+        drv.process_report(stream_report(mode=OL, raw={46: 0x31}), self.debouncer)
+        self.assertEqual(status(), 'VAR ugreen ups.status "OL"')
+        self.assertEqual(drv.process_command("GET VAR ugreen ups.alarm"), "ERR VAR-NOT-SUPPORTED")
+
+
+class FeatureReportTest(unittest.TestCase):
+    """Feature reports are only read while capturing; the stream has everything published."""
+
+    def run_until_closed(self):
+        drv.state = drv.UPSState()
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        os.set_blocking(r, False)
+        os.write(w, stream_report(mode=OL))
+        os.close(w)
+        with mock.patch.object(drv, "get_feature_report", return_value=None) as read:
+            with self.assertRaises(OSError):
+                drv.read_device(r)
+        return [call.args[1] for call in read.call_args_list]
+
+    def test_none_are_read_in_normal_running(self):
+        self.assertEqual(self.run_until_closed(), [])
+
+    def test_all_are_read_while_capturing(self):
+        with tempfile.TemporaryDirectory() as d:
+            drv.capture = drv.CaptureLog(os.path.join(d, "capture.csv"))
+            self.addCleanup(setattr, drv, "capture", None)
+            self.assertEqual(self.run_until_closed(), [0x01, 0x03, 0x06, 0x07, 0x08, 0x0E, 0x11, 0x18])
+
+
 class UnknownStatusByteTest(unittest.TestCase):
     def setUp(self):
         drv.state = drv.UPSState()

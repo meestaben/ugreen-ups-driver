@@ -52,6 +52,9 @@ Published:
     [31-32]  u16 mA     battery.current        (discharge current; negative)
     [35-42]  4x u16 mV  battery.cell.N.voltage (~4.10V full)
     [43]     byte %     battery.charge
+    [46]     flags      ups.alarm, and RB in ups.status, from bit 7. The byte
+                        is a copy of the PresentStatus byte of feature report
+                        0x01 (0x31 on mains, 0x30 on battery, 0x35 charging)
     [27]     byte C     ups.temperature        (provisional: 38-41, board)
     [45]     byte C     battery.temperature    (provisional: 30-34, battery)
 
@@ -65,8 +68,6 @@ Decoded but not published:
     [28]     byte W     firmware's own load figure; uses [20-21] on mains, so it
                         reads high there and jumps when mains is cut
     [33-34]  u16 mV     battery voltage again, ~95mV above [22-23]
-    [46]     flags      copy of the PresentStatus byte of feature report 0x01
-                        (0x31 on mains, 0x30 on battery, 0x35 charging)
 
 Not decoded:
     [8-13]              further state flags
@@ -80,12 +81,13 @@ Not decoded:
     battery.voltage.nominal = "14" (3.6V/cell x 4). battery.capacity = "43" Wh
     (3000mAh x 14.4V); the UGREEN "12000mAh" figure sums the four cells.
 
-Feature report map (meanings from the HID report descriptor):
+Feature report map (meanings from the HID report descriptor). None is read in
+normal running; --capture records the first eight for analysis.
     0x01          PresentStatus      byte 1 bits: 0 ACPresent, 1 BelowRemaining-
                                      CapacityLimit, 2 Charging, 4 Discharging
                                      (always set), 5 Good, 7 NeedReplacement.
-                                     Only bit 7 is used, as ups.alarm.
-    0x06 [1]      RemainingCapacity  battery.charge, same value as stream [43]
+                                     The same byte arrives in the stream as [46].
+    0x06 [1]      RemainingCapacity  same value as stream [43]
     0x06 [2-5] LE RunTimeToEmpty     NOT used: 65535 on mains, and on battery
                                      always exactly 9 x the charge
     0x07 [6]      PercentLoad        NOT used: always 1
@@ -184,11 +186,12 @@ class CaptureLog:
 
 capture = None   # a CaptureLog when --capture is given
 
-# Feature reports read only while capturing, to help settle the byte map.
-# Meanings are from the HID report descriptor: 0x03 charger/converter status,
-# 0x07 [6] PercentLoad, 0x08 RemainingCapacityLimit, 0x0E output voltage,
-# 0x11 input voltage, 0x18 five 16-bit vendor values.
-CAPTURE_EXTRA_FEATURES = (0x03, 0x07, 0x08, 0x0E, 0x11, 0x18)
+# Feature reports are read only while capturing, for the record: everything
+# the driver publishes is in the stream. Meanings are from the HID report
+# descriptor: 0x01 status flags, 0x03 charger/converter status, 0x06 charge
+# and runtime, 0x07 [6] PercentLoad, 0x08 RemainingCapacityLimit, 0x0E output
+# voltage, 0x11 input voltage, 0x18 five 16-bit vendor values.
+CAPTURE_FEATURES = (0x01, 0x03, 0x06, 0x07, 0x08, 0x0E, 0x11, 0x18)
 
 
 # HID reader
@@ -223,34 +226,6 @@ def get_feature_report(fd, report_id):
     except OSError as e:
         logging.debug(f"GET_FEATURE 0x{report_id:02X} failed: {e}")
         return None
-
-
-def decode_status(fd):
-    """Read feature reports and decode into UPS variables."""
-    updates = {}
-
-    # Report 0x01: PresentStatus register
-    # bit 7 = NeedReplacement → published as ups.alarm when set
-    r = get_feature_report(fd, 0x01)
-    if r:
-        if (r[1] >> 7) & 1:
-            updates["ups.alarm"] = "REPLACE BATTERY"
-        else:
-            updates["ups.alarm"] = None
-
-    # Report 0x06: RemainingCapacity [1] and RunTimeToEmpty [2-5]
-    # [1] = 0-100% SOC — fallback/cross-check alongside stream byte [43]
-    # [2-5] = RunTimeToEmpty, not published: on battery it is always exactly
-    # 9 x the charge whatever the load, and on mains it reads 65535.
-    r = get_feature_report(fd, 0x06)
-    if r:
-        if r[1] <= 100:
-            updates["battery.charge"] = str(r[1])
-
-    # ups.status is taken from stream byte[7] only. The other feature reports
-    # are described in the module docstring; none is read here.
-
-    return updates
 
 
 def read_reports(fd, timeout):
@@ -293,6 +268,12 @@ def decode_stream_report(data):
         updates["ups.status"] = "OL CHRG" if mode == 0x36 else "OL"
     elif mode == 0x21:
         updates["ups.status"] = "OB"
+
+    # ups.alarm: byte [46] is a copy of the PresentStatus byte of feature report
+    # 0x01, sent every second (bit 0 ACPresent, 1 BelowRemainingCapacityLimit,
+    # 2 Charging, 4 Discharging, 5 Good, 7 NeedReplacement). It matched the
+    # feature report at all 592 samples compared. Only bit 7 is used.
+    updates["ups.alarm"] = "REPLACE BATTERY" if data[46] & 0x80 else None
 
     # -------------------------------------------------------------------------
     # Battery
@@ -482,6 +463,8 @@ def process_report(data, debouncer):
             low = int(state.vars["battery.charge.low"])
         updates["ups.status"] = debouncer.update(
             updates["ups.status"], low_battery=charge is not None and int(charge) <= low)
+        if updates["ups.alarm"]:
+            updates["ups.status"] += " RB"   # the status token upsmon acts on
     elif data[7] not in unknown_status_bytes:
         unknown_status_bytes.add(data[7])
         logging.warning(f"Unknown status byte 0x{data[7]:02X} — ups.status not updated. "
@@ -505,13 +488,11 @@ def read_device(fd):
                 capture.record("stream", stream_data)
             process_report(stream_data, debouncer)
 
-        # Poll feature reports every ~10 seconds
+        # While capturing, record the feature reports every ~10 seconds
         now = time.monotonic()
-        if now >= next_feature_poll:
-            publish(decode_status(fd))
-            if capture:
-                for report_id in CAPTURE_EXTRA_FEATURES:
-                    get_feature_report(fd, report_id)
+        if capture and now >= next_feature_poll:
+            for report_id in CAPTURE_FEATURES:
+                get_feature_report(fd, report_id)
             next_feature_poll = now + 10.0
 
 

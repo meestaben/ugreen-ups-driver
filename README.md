@@ -69,7 +69,7 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[43]` | byte % | `battery.charge` - matches feature report `0x06` at every sample | Confirmed |
 | `[44]` | byte | not published - always 100 | Unknown |
 | `[45]` | byte °C | `battery.temperature` - 30-31 on mains with the room at 25-26°C, drifting up to 32-34 through a discharge and recharge. It follows the cell voltages and charge in the packet | Provisional |
-| `[46]` | flags | not published - a copy of the PresentStatus byte from feature report `0x01`, updated every second: `0x31` on mains, `0x30` on battery, `0x35` charging. It changes within a second or two of each transition, so it is not a temperature | Confirmed, not used |
+| `[46]` | flags | `ups.alarm` = `"REPLACE BATTERY"`, and `RB` in `ups.status`, when bit 7 is set. The byte is a copy of the PresentStatus byte from feature report `0x01`, updated every second: `0x31` on mains, `0x30` on battery, `0x35` charging. It matched the feature report at all 592 samples compared. The replace-battery bit itself has never been seen set | Confirmed |
 
 Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the battery current fields `[29-30]` and `[31-32]`.
 
@@ -87,12 +87,12 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 
 ### Feature Reports
 
-Meanings are from the HID report descriptor. The driver reads `0x01` and `0x06`; `--capture` also records `0x03`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18`. It never writes to the device.
+Meanings are from the HID report descriptor. In normal running the driver reads none of them, because everything it publishes is in the stream. `--capture` records `0x01`, `0x03`, `0x06`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18` every ten seconds. The driver never writes to the device.
 
 | Report | Field | Observed | Use |
 |--------|-------|----------|-----|
-| `0x01` | PresentStatus. Byte 1 bits: 0 ACPresent, 1 BelowRemainingCapacityLimit, 2 Charging, 3 CommunicationLost, 4 Discharging, 5 Good, 6 InternalFailure, 7 NeedReplacement. Byte 2 Overload, byte 3 ShutdownImminent | `0x31` on mains, `0x30` on battery, `0x35` charging. ACPresent and Charging are live and agree with stream `byte[7]`. Discharging is always set. The below-limit bit has never been seen set (lowest charge captured: 68%) | Bit 7 only, as `ups.alarm` = `"REPLACE BATTERY"` |
-| `0x06` | `[1]` RemainingCapacity %; `[2-5]` RunTimeToEmpty, LE u32 seconds | Charge matches stream `[43]`. Runtime is 65535 on mains and exactly 9 × charge on battery, whatever the load | Charge only |
+| `0x01` | PresentStatus. Byte 1 bits: 0 ACPresent, 1 BelowRemainingCapacityLimit, 2 Charging, 3 CommunicationLost, 4 Discharging, 5 Good, 6 InternalFailure, 7 NeedReplacement. Byte 2 Overload, byte 3 ShutdownImminent | `0x31` on mains, `0x30` on battery, `0x35` charging. ACPresent and Charging are live and agree with stream `byte[7]`. Discharging is always set. The below-limit bit has never been seen set (lowest charge captured: 68%) | Not read; the same byte arrives in the stream as `[46]` |
+| `0x06` | `[1]` RemainingCapacity %; `[2-5]` RunTimeToEmpty, LE u32 seconds | Charge matches stream `[43]`. Runtime is 65535 on mains and exactly 9 × charge on battery, whatever the load | Not read; the charge is stream `[43]` |
 | `0x07` | `[6]` PercentLoad | Always 1 | Not used |
 | `0x08` | RemainingCapacityLimit | 20 | Not used |
 | `0x0C` | Capacity information (CapacityMode, DesignCapacity, FullChargeCapacity as single bytes) | not captured | Not used |
@@ -124,7 +124,7 @@ A stock `usbhid-ups` (NUT 2.8.5 with the Arduino subdriver) sees only these stan
 - hidraw via `HIDIOCGFEATURE` ioctl + `select()`/`read()` for interrupt stream
 - NUT protocol on configurable port (default `3494`)
 - Auto-detects hidraw by scanning `/sys/class/hidraw/*/device/uevent` for VID `2B89`
-- Every stream report is processed as it arrives (about one a second); feature reports polled every 10s
+- Every stream report is processed as it arrives (about one a second). Feature reports are not read in normal running
 - A reading that fails its range check is withdrawn, not left at its last value. `dummy-ups` in NUT 2.8.0 keeps serving the last value of a withdrawn variable until it restarts, so the driver publishes a real reading wherever it has one (for example `input.voltage` falls to about 0.4V on battery; it is not removed)
 - Read-only: the driver only ever issues read requests to the UPS
 - Status transitions debounced: 3 consecutive matching reads before publishing
@@ -139,7 +139,7 @@ upsc ugreen@localhost:3494   # via TrueNAS NUT relay
 
 ### Capturing raw reports
 
-`--capture FILE` appends every raw report to `FILE`, one per line, as `UTC time,kind,hex`. `kind` is `stream` for interrupt reports and `feature` for feature reports; the first byte of the hex is the report ID. While capturing, the driver also reads feature reports `0x03`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18`, which it does not otherwise use.
+`--capture FILE` appends every raw report to `FILE`, one per line, as `UTC time,kind,hex`. `kind` is `stream` for interrupt reports and `feature` for feature reports; the first byte of the hex is the report ID. While capturing, the driver also reads feature reports `0x01`, `0x03`, `0x06`, `0x07`, `0x08`, `0x0E`, `0x11` and `0x18` every ten seconds, which it does not otherwise use.
 
 hidraw allows more than one reader, so a capture can run alongside the installed service on a spare port:
 

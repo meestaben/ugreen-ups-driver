@@ -1,5 +1,4 @@
 import unittest
-from unittest import mock
 
 import ugreen_ups_driver as drv
 from tests.packets import stream_report
@@ -130,6 +129,13 @@ class DecodeStreamReportTest(unittest.TestCase):
         got = drv.decode_stream_report(stream_report(mode=0x26, raw={30: 12}))
         self.assertEqual(got["battery.current"], "0.012")
 
+    def test_replace_battery_flag_in_byte_46_raises_the_alarm(self):
+        # Byte [46] carries the device's status flags; bit 7 is NeedReplacement
+        flagged = drv.decode_stream_report(stream_report(raw={46: 0xB1}))
+        normal = drv.decode_stream_report(stream_report(raw={46: 0x31}))
+        self.assertEqual(flagged["ups.alarm"], "REPLACE BATTERY")
+        self.assertIsNone(normal["ups.alarm"])
+
     def test_other_report_ids_are_ignored(self):
         data = bytearray(stream_report())
         data[0] = 0x06
@@ -137,17 +143,6 @@ class DecodeStreamReportTest(unittest.TestCase):
 
     def test_truncated_report_is_ignored(self):
         self.assertEqual(drv.decode_stream_report(stream_report()[:40]), {})
-
-
-class DecodeStatusTest(unittest.TestCase):
-    def test_device_runtime_report_is_not_published(self):
-        # Report 0x06 as captured on battery: charge 94, "runtime" 846, which is
-        # just 9 x the charge and does not respond to load.
-        reports = {0x01: bytes.fromhex("01300000"), 0x06: bytes.fromhex("065e4e030000")}
-        with mock.patch.object(drv, "get_feature_report", side_effect=lambda fd, report_id: reports[report_id].ljust(65, b"\0")):
-            got = drv.decode_status(fd=None)
-        self.assertEqual(got["battery.charge"], "94")
-        self.assertNotIn("battery.runtime", got)
 
 
 if __name__ == "__main__":
