@@ -49,6 +49,8 @@ Published:
     [24-25]  u16 mA     output.current         (output V x this = ups.realpower)
     [35-42]  4x u16 mV  battery.cell.N.voltage (~4.10V full)
     [43]     byte %     battery.charge
+    [27]     byte C     ups.temperature        (provisional: 38-41, board)
+    [45]     byte C     battery.temperature    (provisional: 30-34, battery)
 
 Computed:
     ups.realpower       output voltage x output current, W
@@ -66,11 +68,9 @@ Decoded but not published:
 
 Not decoded:
     [8-13]              further state flags
-    [26], [27]          possibly temperatures ([26] climbs during a discharge,
-                        [27] while charging)
+    [26]                possibly a third temperature (climbs during a discharge)
     [29-30]  u16        8-17 on mains, ~710 while charging, 0 on battery
     [44]                always 100
-    [45]                possibly the battery temperature (30-34)
 
     Bytes [30] and [31], published as ups.load by earlier versions, are halves
     of [29-30] and [31-32].
@@ -321,6 +321,16 @@ def decode_stream_report(data):
     if cell_valid:
         for i, mv in enumerate(cell_mv, 1):
             updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}"
+
+    # Temperatures, provisional. Bytes [27] and [45] behave like temperature
+    # sensors in degrees C but have not been checked against a thermometer.
+    # [45] reads 30-31 with the room at 25-26C and drifts up a few degrees
+    # through a discharge and recharge; it follows the cell voltages and
+    # charge in the packet and is taken to be the battery. [27] reads 38-39
+    # and creeps up while charging; it is taken to be the board. Byte [26]
+    # behaves like a third sensor, on the discharge path, and is not published.
+    for name, raw in (("ups.temperature", data[27]), ("battery.temperature", data[45])):
+        updates[name] = str(raw) if 0 < raw < 100 else None
 
     # -------------------------------------------------------------------------
     # Voltages. Same fields in every mode (confirmed by a mains-cut capture,

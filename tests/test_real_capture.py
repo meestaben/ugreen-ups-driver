@@ -62,6 +62,16 @@ class RealPacketPowerTest(unittest.TestCase):
         self.assertLessEqual(max(before + after) - min(before + after), 4)
 
 
+class RealPacketTemperatureTest(unittest.TestCase):
+    # Read straight from bytes [27] and [45] of each packet. The room was at
+    # 25-26 degrees C and the UPS sits in a cabinet.
+    def test_board_and_battery_temperatures(self):
+        for stamp, want in [(MAINS, ("39", "30")), (BATTERY, ("39", "30")), (CHARGING, ("39", "33"))]:
+            with self.subTest(stamp=stamp):
+                got = decoded(stamp)
+                self.assertEqual((got["ups.temperature"], got["battery.temperature"]), want)
+
+
 class MainsCutReplayTest(unittest.TestCase):
     def setUp(self):
         drv.state = drv.UPSState()

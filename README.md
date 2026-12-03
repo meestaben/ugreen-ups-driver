@@ -35,7 +35,7 @@ TrueNAS NUT normally claims the device via `usbfs` (libusb). To use `hidraw` ins
 
 ## HID Report Byte Map (V3.3 firmware)
 
-Everything in this section comes from three sources on one unit: a capture across a mains outage in March 2026, an hour on mains plus a deliberate five-minute mains cut in December 2026 (`tests/fixtures/` holds an excerpt), and the device's HID report descriptor. **Confirmed** means it holds across those captures, including the transitions. **Unknown** means the bytes vary but have not been decoded.
+Everything in this section comes from three sources on one unit: a capture across a mains outage in March 2026, an hour on mains plus a deliberate five-minute mains cut in December 2026 (`tests/fixtures/` holds an excerpt), and the device's HID report descriptor. **Confirmed** means it holds across those captures, including the transitions. **Provisional** means it is published on behaviour and plausible values alone. **Unknown** means the bytes vary but have not been decoded.
 
 **Device note:** The US3000 is a DC-only UPS. Input is 12V/19V/20V DC from a power brick. On mains the input is passed through to the output; on battery the output is regulated to 12V.
 
@@ -59,7 +59,8 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[20-21]` | u16 mA | not published - the output current again on mains, at a scale about 25% higher (`1.257 x [24-25] - 24mA` over 3,600 samples); ~39 on battery | Confirmed, not used |
 | `[22-23]` | u16 mV | `battery.voltage` (~16.4V full, 4S Li-ion) | Confirmed |
 | `[24-25]` | u16 mA | `output.current`. Output voltage x this is `ups.realpower`; across the December cut it read 45.5W in the minute before and 45.6W in the minute after | Confirmed |
-| `[26]`, `[27]` | bytes | not published - possibly temperatures in °C. `[26]` sits at 32 on mains, climbs a step every minute or so during a discharge (to 36-37) and falls back slowly afterwards. `[27]` sits at 38-39 and creeps up to 41 while charging | Unknown |
+| `[26]` | byte | not published - behaves like a temperature sensor on the discharge path: 32 on mains, climbing a step every minute or so during a discharge (to 36-37) and falling back slowly afterwards | Unknown |
+| `[27]` | byte °C | `ups.temperature` - 38-39 on mains, creeping up to 41 while charging; taken to be a board sensor | Provisional |
 | `[28]` | byte, W | not published - the firmware's own load figure in watts. On battery it equals output voltage x `[24-25]`; on mains it uses `[20-21]`, so it reads about 25% high and jumps at a cut | Confirmed, not used |
 | `[29-30]` | u16 | not published - 8-17 on mains when not charging, about 710 while charging, 0 on battery. Looks like charge current; the unit is not established | Unknown |
 | `[31-32]` | u16 mA | not published - 0 on mains; on battery a second reading of the discharge current, within 3% of `[24-25]` | Confirmed, not used |
@@ -67,7 +68,7 @@ Everything in this section comes from three sources on one unit: a capture acros
 | `[35-36]` ... `[41-42]` | u16 mV each | `battery.cell.1.voltage` ... `battery.cell.4.voltage` (~4.10V full) | Confirmed |
 | `[43]` | byte % | `battery.charge` - matches feature report `0x06` at every sample | Confirmed |
 | `[44]` | byte | not published - always 100 | Unknown |
-| `[45]` | byte | not published - possibly the battery temperature in °C: 30-31 on mains, drifting up to 32-34 through a discharge and recharge. It follows the cell voltages and charge in the packet | Unknown |
+| `[45]` | byte °C | `battery.temperature` - 30-31 on mains with the room at 25-26°C, drifting up to 32-34 through a discharge and recharge. It follows the cell voltages and charge in the packet | Provisional |
 | `[46]` | flags | not published - a copy of the PresentStatus byte from feature report `0x01`, updated every second: `0x31` on mains, `0x30` on battery, `0x35` charging. It changes within a second or two of each transition, so it is not a temperature | Confirmed, not used |
 
 Bytes `[30]` and `[31]` were published as `ups.load` by earlier versions. They are halves of the 16-bit fields `[29-30]` and `[31-32]`.
@@ -262,6 +263,7 @@ battery.cell.4.voltage: 4.094
 battery.charge: 96
 battery.charge.low: 40
 battery.runtime: 2010
+battery.temperature: 30
 battery.voltage: 16.395
 battery.voltage.nominal: 14
 input.voltage: 18.895
@@ -272,6 +274,7 @@ ups.load: 38
 ups.realpower: 46
 ups.realpower.nominal: 120
 ups.status: OL
+ups.temperature: 39
 ```
 
 On battery `input.voltage` falls to about 0.4, `output.voltage` reads about 12.000 and `ups.status` is `OB`, or `OB LB` once the charge is at or below `battery.charge.low`.
@@ -301,8 +304,9 @@ TMPDIR=/run/user/$(id -u) python3 -m unittest discover -s tests -t .
 3. **After a UPS-triggered shutdown the NAS may stay off** - the UPS keeps its output live, so the NAS does not see power return when the mains comes back. Expect to power it on by hand or by Wake-on-LAN.
 4. **`battery.capacity` unit** - published as `43` (Wh); NUT defines this variable in Ah.
 5. **`output.voltage.nominal`** - set to `12`, which is the output on battery. On mains the output follows the input (about 19V with a 19V brick).
-6. **Undecoded bytes** - `[8-13]`, `[26]`, `[27]`, `[29-30]`, `[44]`, `[45]` in the table above. No temperature has been confirmed: `[26]`, `[27]` and `[45]` behave like temperature sensors but have not been checked against a thermometer. The device has no frequency to report (it is DC in, DC out).
-7. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
+6. **Temperatures are provisional** - `ups.temperature` (`[27]`) and `battery.temperature` (`[45]`) behave like temperature sensors and read plausible values, but neither has been checked against a thermometer, and which part of the UPS each one measures is inferred from how it responds to discharging and charging. The device has no frequency to report (it is DC in, DC out).
+7. **Undecoded bytes** - `[8-13]`, `[26]`, `[29-30]`, `[44]` in the table above.
+8. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 
 ---
 

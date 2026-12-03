@@ -93,6 +93,16 @@ class DecodeStreamReportTest(unittest.TestCase):
         self.assertIn("battery.runtime", got)
         self.assertIsNone(got["battery.runtime"])
 
+    def test_temperatures_come_from_bytes_27_and_45(self):
+        got = drv.decode_stream_report(stream_report(raw={27: 39, 45: 30}))
+        self.assertEqual(got["ups.temperature"], "39")
+        self.assertEqual(got["battery.temperature"], "30")
+
+    def test_implausible_temperatures_are_withdrawn(self):
+        got = drv.decode_stream_report(stream_report(raw={27: 0, 45: 200}))
+        self.assertIsNone(got["ups.temperature"])
+        self.assertIsNone(got["battery.temperature"])
+
     def test_other_report_ids_are_ignored(self):
         data = bytearray(stream_report())
         data[0] = 0x06
