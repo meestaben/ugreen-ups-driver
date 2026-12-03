@@ -21,6 +21,20 @@ class DecodeStreamReportTest(unittest.TestCase):
                 self.assertEqual(got["battery.cell.3.voltage"], "4.109")
                 self.assertEqual(got["battery.cell.4.voltage"], "4.107")
 
+    def test_low_battery_and_cell_voltages_are_still_published(self):
+        # A deeply discharged 4S pack: 11.2V, cells around 2.8V. Readings like
+        # these matter most and must not be dropped as implausible.
+        got = drv.decode_stream_report(stream_report(mode=0x21, battery_mv=11200, cells_mv=(2810, 2800, 2795, 2790)))
+        self.assertEqual(got["battery.voltage"], "11.200")
+        self.assertEqual(got["battery.cell.4.voltage"], "2.790")
+
+    def test_impossible_battery_and_cell_voltages_are_withdrawn(self):
+        got = drv.decode_stream_report(stream_report(battery_mv=30000, cells_mv=(4100, 4100, 9000, 4100)))
+        self.assertIn("battery.voltage", got)
+        self.assertIsNone(got["battery.voltage"])
+        for i in (1, 2, 3, 4):
+            self.assertIsNone(got[f"battery.cell.{i}.voltage"])
+
     def test_output_voltage_is_published_in_every_mode(self):
         for mode, output_mv, want in [(0x26, 18797, "18.797"), (0x36, 18758, "18.758"), (0x21, 12000, "12.000")]:
             with self.subTest(mode=hex(mode)):

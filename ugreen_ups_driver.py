@@ -298,10 +298,14 @@ def decode_stream_report(data):
     # Battery
     # -------------------------------------------------------------------------
 
-    # battery.voltage: [22-23] BE u16 / 1000
+    # battery.voltage: [22-23] BE u16 / 1000. The range only rejects values no
+    # 4S pack can have; a low reading near the end of a discharge is real and
+    # is the one that matters most.
     batt_v_raw = (data[22] << 8) | data[23]
-    if 13000 < batt_v_raw < 18000:
+    if 6000 < batt_v_raw < 20000:
         updates["battery.voltage"] = f"{batt_v_raw / 1000.0:.3f}"
+    else:
+        updates["battery.voltage"] = None
 
     # battery.charge: byte [43] raw %
     charge = data[43]
@@ -311,17 +315,10 @@ def decode_stream_report(data):
     # Cell voltages: [35-36],[37-38],[39-40],[41-42] BE u16 / 1000 mV
     # Sum ≈ battery.voltage, confirming a 4S pack.
     # These are non-standard NUT variables but useful for cell balance monitoring.
-    cell_valid = True
-    cell_mv = []
-    for idx in [35, 37, 39, 41]:
-        mv = (data[idx] << 8) | data[idx + 1]
-        if not (3000 < mv < 4500):
-            cell_valid = False
-            break
-        cell_mv.append(mv)
-    if cell_valid:
-        for i, mv in enumerate(cell_mv, 1):
-            updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}"
+    cell_mv = [(data[idx] << 8) | data[idx + 1] for idx in (35, 37, 39, 41)]
+    cells_valid = all(1500 < mv < 5000 for mv in cell_mv)
+    for i, mv in enumerate(cell_mv, 1):
+        updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}" if cells_valid else None
 
     # battery.current: [29-30] BE u16 mA is the charge current and [31-32]
     # BE u16 mA the discharge current. Only one is ever non-zero, so the
