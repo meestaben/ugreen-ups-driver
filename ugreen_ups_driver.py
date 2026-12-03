@@ -139,6 +139,8 @@ NUT_VERSION   = "2.8.0"
 DRIVER_NAME   = "ugreen-hid-py"
 DRIVER_VER    = "0.1"
 
+STALE_AFTER   = 10.0   # seconds without a stream report before data is reported stale
+
 # UPS state (shared between reader thread and server threads)
 class UPSState:
     def __init__(self):
@@ -152,17 +154,24 @@ class UPSState:
             "driver.version.internal": DRIVER_VER,
             "ups.mfr":                 "UGREEN",
             "ups.model":               "US3000",
-            "ups.status":              "OL",   # safe default — updated by reader
-            "battery.charge":          "100",
             "battery.charge.low":      "20",
-            "battery.voltage":         "0.000",
             "battery.voltage.nominal": "14",   # 4S Li-ion nominal — 4× INR18650-3000 in series, 3.6V/cell × 4 = 14.4V
             "output.voltage.nominal":  "12",   # DC output to NAS (confirmed label on device)
             "battery.capacity":        "43",   # Wh — 4× INR18650-3000 in series = 3000mAh pack at 14.4V = 43.2Wh
                                                # ("12000mAh" is marketing sum of 4 cells; report 0x13 encoding unknown)
         }
-        self.last_update = 0
-        self.stale = True
+        self.last_report = None   # time.monotonic() of the last valid stream report
+
+    def mark_report_seen(self):
+        with self.lock:
+            self.last_report = time.monotonic()
+
+    def snapshot(self):
+        """Copy of the variables, or None if no stream report has arrived recently."""
+        with self.lock:
+            if self.last_report is None or time.monotonic() - self.last_report > STALE_AFTER:
+                return None
+            return dict(self.vars)
 
 
 state = UPSState()
@@ -369,6 +378,58 @@ def decode_stream_report(data):
     return updates
 
 
+class StatusDebouncer:
+    """Require 3 consecutive identical readings before publishing a status
+    change, to avoid oscillation alerts. The first reading is published at once."""
+    DEBOUNCE = 3
+
+    def __init__(self):
+        self.status = None
+        self.candidate = None
+        self.count = 0
+
+    def update(self, reading):
+        """Take the status decoded from one report; return the status to publish."""
+        if self.status is None or reading == self.status:
+            self.status = reading
+            self.candidate = None
+            self.count = 0
+        elif reading == self.candidate:
+            self.count += 1
+            if self.count >= self.DEBOUNCE:
+                self.status = reading
+        else:
+            self.candidate = reading
+            self.count = 1
+        if self.status != reading:
+            logging.debug(f"Status debounce: {reading} ({self.count}/{self.DEBOUNCE})")
+        return self.status
+
+
+def publish(updates):
+    """Apply decoded updates to the shared state. A None value removes the variable."""
+    if not updates:
+        return
+    with state.lock:
+        for k, v in updates.items():
+            if v is None or v == "":
+                state.vars.pop(k, None)
+            else:
+                state.vars[k] = v
+    logging.debug(f"Updated: {updates}")
+
+
+def process_report(data, debouncer):
+    """Decode one stream report and publish it."""
+    updates = decode_stream_report(data)
+    if not updates:
+        return
+    if "ups.status" in updates:
+        updates["ups.status"] = debouncer.update(updates["ups.status"])
+    publish(updates)
+    state.mark_report_seen()
+
+
 def hid_reader_loop(hidraw_path, poll_interval=2.0):
     """Main HID polling loop — runs in a background thread."""
     global state
@@ -381,67 +442,26 @@ def hid_reader_loop(hidraw_path, poll_interval=2.0):
             logging.info(f"Opened {hidraw_path}")
 
             feature_countdown = 0
-            # Status debounce: require 3 consecutive identical readings
-            # before publishing a status change, to avoid oscillation alerts
-            status_candidate = None
-            status_count = 0
-            STATUS_DEBOUNCE = 3
+            debouncer = StatusDebouncer()
 
             while True:
                 # Read interrupt report (fast path, ~1s cadence from device)
                 stream_data = read_interrupt(fd, timeout_ms=1500)
-                updates = {}
-
                 if stream_data:
-                    updates.update(decode_stream_report(stream_data))
-
-                # Debounce ups.status changes
-                if "ups.status" in updates:
-                    new_status = updates["ups.status"]
-                    with state.lock:
-                        current_status = state.vars.get("ups.status", "OL")
-                    if new_status == current_status:
-                        status_candidate = None
-                        status_count = 0
-                    elif new_status == status_candidate:
-                        status_count += 1
-                        if status_count < STATUS_DEBOUNCE:
-                            del updates["ups.status"]
-                            logging.debug(f"Status debounce: {new_status} ({status_count}/{STATUS_DEBOUNCE})")
-                    else:
-                        status_candidate = new_status
-                        status_count = 1
-                        del updates["ups.status"]
-                        logging.debug(f"Status debounce: new candidate {new_status} (1/{STATUS_DEBOUNCE})")
+                    process_report(stream_data, debouncer)
 
                 # Poll feature reports every ~10 seconds
                 feature_countdown -= poll_interval
                 if feature_countdown <= 0:
-                    feature_updates = decode_status(fd)
-                    updates.update(feature_updates)
+                    publish(decode_status(fd))
                     feature_countdown = 10.0
-
-                if updates:
-                    with state.lock:
-                        for k, v in updates.items():
-                            if v is None or v == "":
-                                state.vars.pop(k, None)
-                            else:
-                                state.vars[k] = v
-                        state.last_update = time.time()
-                        state.stale = False
-                    logging.debug(f"Updated: {updates}")
 
                 time.sleep(poll_interval)
 
         except OSError as e:
             logging.warning(f"HID error: {e} — retrying in 5s")
-            with state.lock:
-                state.stale = True
         except Exception as e:
             logging.error(f"Unexpected error in HID reader: {e}")
-            with state.lock:
-                state.stale = True
 
         time.sleep(5)
 
@@ -505,8 +525,10 @@ def process_command(cmd):
         name = parts[2]
         if name != UPS_NAME:
             return "ERR UNKNOWN-UPS"
-        with state.lock:
-            lines = [f"VAR {name} {k} \"{v}\"" for k, v in sorted(state.vars.items())]
+        ups_vars = state.snapshot()
+        if ups_vars is None:
+            return "ERR DATA-STALE"
+        lines = [f"VAR {name} {k} \"{v}\"" for k, v in sorted(ups_vars.items())]
         return f"BEGIN LIST VAR {name}\n" + "\n".join(lines) + f"\nEND LIST VAR {name}"
 
     # LIST CMD <upsname>
@@ -524,8 +546,10 @@ def process_command(cmd):
         varname = parts[3]
         if name != UPS_NAME:
             return "ERR UNKNOWN-UPS"
-        with state.lock:
-            val = state.vars.get(varname)
+        ups_vars = state.snapshot()
+        if ups_vars is None:
+            return "ERR DATA-STALE"
+        val = ups_vars.get(varname)
         if val is None:
             return "ERR VAR-NOT-SUPPORTED"
         return f"VAR {name} {varname} \"{val}\""

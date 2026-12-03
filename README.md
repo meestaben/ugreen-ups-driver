@@ -115,6 +115,7 @@ Cell voltages sum to ≈ `battery.voltage` (4S pack, confirmed by teardown[1]: 4
 - Stream polled every 1s, feature reports every 10s
 - `None` value removes stale fields when mode changes (e.g. `input.voltage` absent in OB)
 - Status transitions debounced: 3 consecutive matching reads before publishing
+- No invented defaults: answers `ERR DATA-STALE` until the first stream report arrives, and again if reports stop for more than 10 s
 
 **Usage:**
 ```bash
