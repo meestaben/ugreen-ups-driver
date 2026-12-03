@@ -54,29 +54,68 @@ class RemoveInstalledFilesTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.dir), ["capture.csv"])
 
 
-class DriverListTest(unittest.TestCase):
-    ENTRY = '"UGREEN"\t"ups"\t"1"\t"US3000"\t""\t"dummy-ups"\n'
+class PatchDriverListTest(unittest.TestCase):
+    """Runs the generated patch-driver-list.sh with findmnt/umount/mount stubbed out."""
+    STOCK_ROW = '"APC"\t"ups"\t"1"\t"Back-UPS"\t""\t"usbhid-ups"\n'
+    OUR_ROW = '"UGREEN"\t"ups"\t"1"\t"US3000"\t""\t"dummy-ups"\n'
 
-    def driver_list(self, content, mode):
-        f = tempfile.NamedTemporaryFile("w", delete=False)
-        self.addCleanup(os.unlink, f.name)
-        f.write(content)
-        f.close()
-        os.chmod(f.name, mode)
-        return f.name
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.install = os.path.join(tmp.name, "install")
+        self.bin = os.path.join(tmp.name, "bin")
+        self.stock = os.path.join(tmp.name, "driver.list")
+        self.calls = os.path.join(tmp.name, "calls")
+        self.overlays = os.path.join(tmp.name, "overlays")
+        os.mkdir(self.install)
+        os.mkdir(self.bin)
+        self.set_mounted_overlays(0)
+        # findmnt succeeds while overlays remain; umount removes one
+        self.stub("findmnt", f'[ "$(cat "{self.overlays}")" -gt 0 ]')
+        self.stub("umount", f'echo "umount $*" >> "{self.calls}"; '
+                            f'echo $(( $(cat "{self.overlays}") - 1 )) > "{self.overlays}"')
+        self.stub("mount", f'echo "mount $*" >> "{self.calls}"')
 
-    def can_register(self, content, mode):
-        path = self.driver_list(content, mode)
-        return run(f'NUT_DRIVER_LIST="{path}"; can_register_driver').returncode == 0
+    def stub(self, name, body):
+        path = os.path.join(self.bin, name)
+        with open(path, "w") as f:
+            f.write(f"#!/bin/bash\n{body}\n")
+        os.chmod(path, 0o755)
 
-    def test_writable_list_can_take_the_entry(self):
-        self.assertTrue(self.can_register('"APC"\t"ups"\t"1"\t"Back-UPS"\t""\t"usbhid-ups"\n', 0o644))
+    def set_mounted_overlays(self, count):
+        with open(self.overlays, "w") as f:
+            f.write(str(count))
 
-    def test_read_only_list_already_holding_the_entry_is_enough(self):
-        self.assertTrue(self.can_register(self.ENTRY, 0o444))
+    def patch(self, stock_content):
+        with open(self.stock, "w") as f:
+            f.write(stock_content)
+        result = run(f'NUT_DRIVER_LIST="{self.stock}"; write_list_script; '
+                     f'PATH="{self.bin}:$PATH" "{self.install}/patch-driver-list.sh"', self.install)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(self.install, "driver.list")) as f:
+            patched = f.read()
+        calls = open(self.calls).read().splitlines() if os.path.exists(self.calls) else []
+        return patched, calls
 
-    def test_read_only_list_without_the_entry_cannot_register(self):
-        self.assertFalse(self.can_register('"APC"\t"ups"\t"1"\t"Back-UPS"\t""\t"usbhid-ups"\n', 0o444))
+    def test_copy_gains_the_row_and_is_mounted_over_the_stock_list(self):
+        patched, calls = self.patch(self.STOCK_ROW)
+        self.assertEqual(patched, self.STOCK_ROW + self.OUR_ROW)
+        self.assertEqual(calls, [f"mount --bind {self.install}/driver.list {self.stock}"])
+
+    def test_stock_list_itself_is_never_modified(self):
+        self.patch(self.STOCK_ROW)
+        with open(self.stock) as f:
+            self.assertEqual(f.read(), self.STOCK_ROW)
+
+    def test_row_is_not_duplicated_when_the_stock_list_already_has_it(self):
+        patched, _ = self.patch(self.STOCK_ROW + self.OUR_ROW)
+        self.assertEqual(patched, self.STOCK_ROW + self.OUR_ROW)
+
+    def test_earlier_overlays_are_unmounted_first(self):
+        self.set_mounted_overlays(2)
+        _, calls = self.patch(self.STOCK_ROW)
+        self.assertEqual(calls, [f"umount {self.stock}", f"umount {self.stock}",
+                                 f"mount --bind {self.install}/driver.list {self.stock}"])
 
 
 class ExistingConfigTest(unittest.TestCase):

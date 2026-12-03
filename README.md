@@ -15,8 +15,9 @@ USB: VID `2b89` PID `ffff`. Tested with firmware **V3.3** only.
 
 The installer generates these files at install time (not committed - contain templated paths):
 - `find-and-bind-ups.sh` - locates USB device by VID/PID and binds hidraw
+- `patch-driver-list.sh` - bind-mounts a copy of the NUT driver list that includes this UPS
 - `ugreen-ups-driver.service` - systemd service unit
-- `ugreen-ups-init.sh` - TrueNAS post-init script (re-registers service and patches driver list after updates)
+- `ugreen-ups-init.sh` - TrueNAS post-init script (re-registers the service and re-mounts the patched driver list on every boot)
 
 ---
 
@@ -153,10 +154,12 @@ The file grows by roughly 13 MB a day, so this is for test sessions and not for 
 
 `/etc/nut/nut.conf`: `MODE=netserver`
 
-### driver.list entry (wiped by TrueNAS updates - init script re-patches on boot)
+### driver.list entry
+TrueNAS only accepts a UPS driver listed in `/usr/share/nut/driver.list`, but `/usr` is a read-only ZFS dataset. Instead of editing it (or disabling rootfs protection), `patch-driver-list.sh` copies the stock list into the install path, appends this row, and bind-mounts the copy over the original:
 ```
 "UGREEN"	"ups"	"1"	"US3000"	""	"dummy-ups"
 ```
+Bind mounts do not survive a reboot, so the init script re-runs it on every boot, starting from whatever stock list the current TrueNAS version ships. The row is only checked when UPS settings are saved; the UPS service itself runs without it. This approach comes from [sslees's fork](https://github.com/sslees/ugreen-ups-driver).
 
 ### Middleware API reference
 ```bash
@@ -225,9 +228,9 @@ Uninstall refuses any path that is not a plain directory inside a pool under `/m
 The installer:
 1. Copies driver files to install path (must be under `/mnt`)
 2. Writes `find-and-bind-ups.sh`, systemd service, and init script (all path-templated)
-3. Patches `dummy-ups` entry into `/usr/share/nut/driver.list`
+3. Bind-mounts a patched copy of `/usr/share/nut/driver.list` with the `dummy-ups` entry (the read-only system dataset is never modified)
 4. Generates a random upsmon password (stored at `$INSTALL_PATH/.upsmon-password`, mode 600)
-5. Configures TrueNAS UPS service via `midclt`
+5. Configures TrueNAS UPS service via `midclt` (left unchanged if it already points at this driver, so re-running `install` upgrades in place)
 6. Enables start-on-boot via numeric service ID
 7. Registers init script with TrueNAS post-init system
 8. Runs init script immediately to bring everything up
@@ -270,7 +273,6 @@ In OB mode, `input.voltage` and `input.current` are absent and `output.voltage` 
 2. **driver.list numeric ID** - `service.update` requires numeric ID which may differ between TrueNAS instances; installer looks this up dynamically but assumes the ID is stable across reboots (appears to be true in practice)
 3. **battery.voltage.nominal** - set to `14` (3.6V/cell × 4 per teardown); actual full charge reads ~16.4V, so this is conservative
 4. **[20-21] unknown** - near-zero in OB (~0.04A), ~3.0A in OL/OL_CHRG; likely a second current measurement but relationship to `[24-25]` unclear; not currently published
-5. **Read-only `/usr` (seen on TrueNAS 25.10)** - TrueNAS only accepts a UPS driver that appears in `/usr/share/nut/driver.list`, and on releases where `/usr` is read-only the installer cannot add the `dummy-ups` entry. An installation that was configured before `/usr` became read-only keeps working, and re-running `install` upgrades it in place without touching the TrueNAS UPS configuration. A fresh install cannot configure the UPS service, and after an `uninstall` the installer cannot set it up again.
 
 ---
 
