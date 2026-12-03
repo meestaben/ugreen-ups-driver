@@ -20,15 +20,28 @@ class DecodeStreamReportTest(unittest.TestCase):
                 self.assertEqual(got["battery.cell.3.voltage"], "4.109")
                 self.assertEqual(got["battery.cell.4.voltage"], "4.107")
 
-    def test_on_mains_bus_voltage_is_published_as_input(self):
-        got = drv.decode_stream_report(stream_report(mode=0x26, bus_mv=18797))
-        self.assertEqual(got["input.voltage"], "18.797")
-        self.assertIsNone(got["output.voltage"])
+    def test_output_voltage_is_published_in_every_mode(self):
+        for mode, output_mv, want in [(0x26, 18797, "18.797"), (0x36, 18758, "18.758"), (0x21, 12000, "12.000")]:
+            with self.subTest(mode=hex(mode)):
+                got = drv.decode_stream_report(stream_report(mode=mode, output_mv=output_mv))
+                self.assertEqual(got["output.voltage"], want)
 
-    def test_on_battery_bus_voltage_is_published_as_output(self):
-        got = drv.decode_stream_report(stream_report(mode=0x21, bus_mv=12000))
-        self.assertEqual(got["output.voltage"], "12.000")
+    def test_input_voltage_is_published_on_mains(self):
+        got = drv.decode_stream_report(stream_report(mode=0x26, input_mv=18892))
+        self.assertEqual(got["input.voltage"], "18.892")
+
+    def test_input_voltage_is_withdrawn_on_battery(self):
+        # After a cut the field shows the dead input rail discharging, e.g. 393 mV
+        for input_mv in (14223, 393):
+            with self.subTest(input_mv=input_mv):
+                got = drv.decode_stream_report(stream_report(mode=0x21, input_mv=input_mv, output_mv=12000))
+                self.assertIn("input.voltage", got)
+                self.assertIsNone(got["input.voltage"])
+
+    def test_implausible_voltages_are_withdrawn(self):
+        got = drv.decode_stream_report(stream_report(mode=0x26, input_mv=300, output_mv=65000))
         self.assertIsNone(got["input.voltage"])
+        self.assertIsNone(got["output.voltage"])
 
     def test_on_mains_the_battery_discharge_current_is_withdrawn(self):
         got = drv.decode_stream_report(stream_report(mode=0x26))
@@ -41,7 +54,7 @@ class DecodeStreamReportTest(unittest.TestCase):
         self.assertIsNone(got["ups.load"])
 
     def test_on_battery_values_that_fail_their_checks_are_withdrawn(self):
-        got = drv.decode_stream_report(stream_report(mode=0x21, raw={31: 200}))
+        got = drv.decode_stream_report(stream_report(mode=0x21, input_mv=0, raw={31: 200}))
         for name in ("battery.current", "battery.runtime", "ups.load"):
             with self.subTest(name=name):
                 self.assertIn(name, got)

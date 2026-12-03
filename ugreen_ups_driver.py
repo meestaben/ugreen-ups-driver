@@ -347,21 +347,35 @@ def decode_stream_report(data):
             updates[f"battery.cell.{i}.voltage"] = f"{mv / 1000.0:.3f}"
 
     # -------------------------------------------------------------------------
-    # Mode-specific fields
+    # Voltages. Same fields in every mode (confirmed by a mains-cut capture,
+    # 2026-12-03). A value that is absent or implausible is withdrawn (None).
     # -------------------------------------------------------------------------
 
-    # [18-19] BE u16 / 1000 — measures different physical nodes per mode:
-    #   OL:  input port from 19V power brick  → published as input.voltage  (~18.8V)
-    #   OB:  output port to NAS (12V rail)    → published as output.voltage (~12.0V)
-    v_raw = (data[18] << 8) | data[19]
+    # input.voltage: [16-17] BE u16 mV, the DC input from the power brick
+    # (~18.9V). After mains is lost this field shows the dead input rail
+    # discharging (14V -> 0.4V within a minute), so it is published on mains only.
+    in_mv = (data[16] << 8) | data[17]
+    if mode in (0x26, 0x36) and 8000 < in_mv < 25000:
+        updates["input.voltage"] = f"{in_mv / 1000.0:.3f}"
+    else:
+        updates["input.voltage"] = None
+
+    # output.voltage: [18-19] BE u16 mV, the DC output to the NAS. On mains the
+    # input is passed through (~18.8V); on battery it is regulated to 12.0V.
+    # The device's own feature report 0x0E agrees (19 on mains, 12 on battery).
+    out_mv = (data[18] << 8) | data[19]
+    if 8000 < out_mv < 25000:
+        updates["output.voltage"] = f"{out_mv / 1000.0:.3f}"
+    else:
+        updates["output.voltage"] = None
+
+    # -------------------------------------------------------------------------
+    # Mode-specific fields
+    # -------------------------------------------------------------------------
 
     if mode in (0x26, 0x36):
         # OL / OL CHRG — on mains
 
-        # input.voltage: [18-19] ÷ 1000  (PROBABLE: ~18.8V from 19V brick)
-        if 8000 < v_raw < 25000:
-            updates["input.voltage"] = f"{v_raw / 1000.0:.3f}"
-        updates["output.voltage"] = None
         # Withdrawn unless set again below, so a value from battery mode or
         # one that fails its range check cannot linger
         updates["battery.current"] = None
@@ -378,9 +392,6 @@ def decode_stream_report(data):
         if 0 <= load <= 100:
             updates["ups.load"] = str(load)
 
-        # [16-17] in OL/OL_CHRG: DC input voltage ÷ 1000 (~18.87-18.90V from the
-        # 19V brick). Stable with ADC noise (±4 counts); not published (redundant
-        # with [18-19] published as input.voltage).
         # Clear stale battery.runtime from any previous OB mode.
         updates["battery.runtime"] = None
 
@@ -393,10 +404,6 @@ def decode_stream_report(data):
         updates["battery.runtime"] = None
         updates["ups.load"] = None
 
-        # output.voltage: [18-19] ÷ 1000  (PROBABLE: ~12.0V regulated DC to NAS)
-        if 8000 < v_raw < 16000:
-            updates["output.voltage"] = f"{v_raw / 1000.0:.3f}"
-        updates["input.voltage"] = None
         updates["input.current"] = None
 
         # battery.runtime: [16-17] BE u16 seconds  (PROBABLE: countdown
