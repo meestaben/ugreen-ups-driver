@@ -491,7 +491,7 @@ INIT_EOF
       || warn "Middleware API call failed — configure UPS service manually in TrueNAS UI"
     fi
 
-    # Enable start on boot and start the TrueNAS UPS service
+    # Enable start on boot for the TrueNAS UPS service
     UPS_SERVICE_ID=$(get_ups_service_id)
     if [ -n "$UPS_SERVICE_ID" ]; then
         midclt call service.update "$UPS_SERVICE_ID" '{"enable": true}' > /dev/null 2>&1 \
@@ -500,9 +500,11 @@ INIT_EOF
     else
         warn "Could not determine UPS service ID — enable start on boot manually in TrueNAS UI → Services"
     fi
-    midclt call service.start '"ups"' '{}' > /dev/null 2>&1 \
-        && info "TrueNAS UPS service started" \
-        || warn "Could not start UPS service — start manually in TrueNAS UI → Services"
+    # TrueNAS writes the NUT config files only when it starts the UPS service,
+    # and starting it before the driver is listening makes the NUT relay fail
+    # once. So write the files now and start the service once the driver is up.
+    midclt call etc.generate ups > /dev/null 2>&1 \
+        || warn "Could not write the NUT config files in advance — the UPS relay may fail once and retry"
 
     #--------------------------------------------------------------------------
     # STEP 8: Register init script with TrueNAS (idempotent)
@@ -531,6 +533,9 @@ INIT_EOF
     #--------------------------------------------------------------------------
     info "Running init script to bring up UPS driver"
     bash "$INSTALL_PATH/ugreen-ups-init.sh"
+    midclt call service.start '"ups"' '{}' > /dev/null 2>&1 \
+        && info "TrueNAS UPS service started" \
+        || warn "Could not start UPS service — start manually in TrueNAS UI → Services"
 
     echo ""
     echo "================================================================"

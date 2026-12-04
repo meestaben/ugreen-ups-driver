@@ -271,7 +271,7 @@ The installer:
 5. Configures TrueNAS UPS service via `midclt` (left unchanged if it already points at this driver, so re-running `install` upgrades in place)
 6. Enables start-on-boot via numeric service ID
 7. Registers init script with TrueNAS post-init system
-8. Runs init script immediately to bring everything up
+8. Runs init script immediately to bring the driver up, then starts the TrueNAS UPS service (the NUT config files are written beforehand, so NUT's relay finds the driver already listening)
 
 ---
 

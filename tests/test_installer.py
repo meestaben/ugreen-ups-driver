@@ -182,6 +182,44 @@ class RootOnlyPathTest(unittest.TestCase):
         self.assertIn("resolves to /usr/bin", result.stderr)
 
 
+@unittest.skipIf(os.geteuid() == 0, "would write real system files as root")
+class FreshInstallOrderTest(unittest.TestCase):
+    """Runs do_install with every system command stubbed and records the calls."""
+
+    def test_nut_config_is_written_before_the_driver_starts_and_the_ups_service_after(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        install, bin_dir, calls = (os.path.join(tmp.name, n) for n in ("install", "bin", "calls"))
+        os.mkdir(bin_dir)
+        for name in ("systemctl", "udevadm", "logger", "findmnt", "umount", "mount"):
+            body = 'exit 1' if name == "findmnt" else f'echo "{name} $*" >> "{calls}"'
+            with open(os.path.join(bin_dir, name), "w") as f:
+                f.write(f"#!/bin/bash\n{body}\n")
+        with open(os.path.join(bin_dir, "midclt"), "w") as f:
+            # An unconfigured system: no UPS settings of ours, no init script yet
+            f.write(f'#!/bin/bash\necho "midclt $2 $3" >> "{calls}"\n'
+                    'case "$2" in ups.config) echo "{}" ;; *.query) echo "[]" ;; esac\n')
+        for name in os.listdir(bin_dir):
+            os.chmod(os.path.join(bin_dir, name), 0o755)
+
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1" install "$2"; PATH="$3:$PATH"; NUT_DRIVER_LIST="$2/stock.list"; '
+                           'check_install_path() { mkdir -p "$INSTALL_PATH"; touch "$NUT_DRIVER_LIST"; }; '
+                           'generate_password() { echo test; }; do_install <<< y',
+             # $0 sits beside the installer so it finds the driver, without being the installer
+             os.path.join(os.path.dirname(SCRIPT), "test"), SCRIPT, install, bin_dir],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(calls) as f:
+            order = f.read().splitlines()
+        write_config = order.index("midclt etc.generate ups")
+        start_driver = order.index("systemctl restart ugreen-ups-driver")
+        start_service = order.index('midclt service.start "ups"')
+        self.assertLess(write_config, start_driver)
+        self.assertLess(start_driver, start_service)
+
+
 class ExistingConfigTest(unittest.TestCase):
     def is_ours(self, config_json):
         return subprocess.run(
