@@ -240,6 +240,23 @@ do_uninstall() {
         done
     fi
 
+    # Stop and disable TrueNAS UPS service. This comes before the settings are
+    # reverted: TrueNAS restarts a running UPS service when its settings change,
+    # which would start NUT once against the blank defaults.
+    info "Stopping and disabling TrueNAS UPS service"
+    midclt call service.stop '"ups"' '{}' > /dev/null 2>&1 \
+        && info "TrueNAS UPS service stopped" \
+        || warn "Could not stop UPS service via API"
+
+    UPS_SERVICE_ID=$(get_ups_service_id)
+    if [ -n "$UPS_SERVICE_ID" ]; then
+        midclt call service.update "$UPS_SERVICE_ID" '{"enable": false}' > /dev/null 2>&1 \
+            && info "TrueNAS UPS service disabled (id=$UPS_SERVICE_ID)" \
+            || warn "Could not disable UPS service — disable manually in TrueNAS UI → Services"
+    else
+        warn "Could not determine UPS service ID — disable start on boot manually in TrueNAS UI → Services"
+    fi
+
     # Revert TrueNAS UPS config to factory defaults (SLAVE mode — driver is optional in this mode)
     info "Reverting TrueNAS UPS config to factory defaults"
     midclt call ups.update '{
@@ -261,21 +278,6 @@ do_uninstall() {
         "extrausers": ""
     }' > /dev/null && info "TrueNAS UPS config reverted to factory defaults" \
        || warn "Could not revert UPS config via API — revert manually in TrueNAS UI"
-
-    # Stop and disable TrueNAS UPS service
-    info "Stopping and disabling TrueNAS UPS service"
-    midclt call service.stop '"ups"' '{}' > /dev/null 2>&1 \
-        && info "TrueNAS UPS service stopped" \
-        || warn "Could not stop UPS service via API"
-
-    UPS_SERVICE_ID=$(get_ups_service_id)
-    if [ -n "$UPS_SERVICE_ID" ]; then
-        midclt call service.update "$UPS_SERVICE_ID" '{"enable": false}' > /dev/null 2>&1 \
-            && info "TrueNAS UPS service disabled (id=$UPS_SERVICE_ID)" \
-            || warn "Could not disable UPS service — disable manually in TrueNAS UI → Services"
-    else
-        warn "Could not determine UPS service ID — disable start on boot manually in TrueNAS UI → Services"
-    fi
 
     # Remove init script registration from TrueNAS
     info "Removing init script registration from TrueNAS"
