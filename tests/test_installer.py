@@ -31,8 +31,8 @@ class UninstallPathTest(unittest.TestCase):
 
 
 class RemoveInstalledFilesTest(unittest.TestCase):
-    INSTALLED = ["ugreen_ups_driver.py", "find-and-bind-ups.sh", "ugreen-ups-driver.service",
-                 "ugreen-ups-init.sh", ".upsmon-password"]
+    INSTALLED = ["ugreen_ups_driver.py", "find-and-bind-ups.sh", "patch-driver-list.sh", "driver.list",
+                 "ugreen-ups-driver.service", "ugreen-ups-init.sh", ".upsmon-password"]
 
     def setUp(self):
         self.parent = tempfile.TemporaryDirectory()

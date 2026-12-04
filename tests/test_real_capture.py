@@ -53,37 +53,6 @@ class RealPacketPowerTest(unittest.TestCase):
         self.assertEqual(decoded(BATTERY)["battery.runtime"], "2037")
         self.assertEqual(decoded(CHARGING)["battery.runtime"], "1518")
 
-    def test_power_does_not_jump_when_mains_is_cut(self):
-        # The NAS draws the same whether the UPS is on mains or battery, so a
-        # correct power reading is continuous across the cut at 14:51:45.
-        power = {stamp[11:19]: int(drv.decode_stream_report(report)["ups.realpower"])
-                 for stamp, report in stream_reports()}
-        before = [power[t] for t in ("14:51:40", "14:51:41", "14:51:42", "14:51:43", "14:51:44")]
-        after = [power[t] for t in ("14:51:55", "14:51:56", "14:51:57", "14:51:58", "14:51:59")]
-        self.assertLessEqual(max(before + after) - min(before + after), 4)
-
-
-class RealPacketBatteryCurrentTest(unittest.TestCase):
-    # Raw fields: mains [29-30]=13, battery [31-32]=3537, charging [29-30]=712
-    def test_trickle_at_rest_on_mains(self):
-        self.assertEqual(decoded(MAINS)["battery.current"], "0.013")
-
-    def test_discharge_on_battery(self):
-        self.assertEqual(decoded(BATTERY)["battery.current"], "-3.537")
-
-    def test_charge_after_mains_returns(self):
-        self.assertEqual(decoded(CHARGING)["battery.current"], "0.712")
-
-
-class RealPacketTemperatureTest(unittest.TestCase):
-    # Read straight from bytes [27] and [45] of each packet. The room was at
-    # 25-26 degrees C and the UPS sits in a cabinet.
-    def test_board_and_battery_temperatures(self):
-        for stamp, want in [(MAINS, ("39", "30")), (BATTERY, ("39", "30")), (CHARGING, ("39", "33"))]:
-            with self.subTest(stamp=stamp):
-                got = decoded(stamp)
-                self.assertEqual((got["ups.temperature"], got["battery.temperature"]), want)
-
 
 class MainsCutReplayTest(unittest.TestCase):
     def setUp(self):

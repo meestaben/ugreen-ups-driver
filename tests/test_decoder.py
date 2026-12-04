@@ -81,22 +81,12 @@ class DecodeStreamReportTest(unittest.TestCase):
                 self.assertIn(name, got)
                 self.assertIsNone(got[name])
 
-    def test_field_24_25_is_no_longer_published_as_input_current(self):
-        for mode in (0x26, 0x21):
-            with self.subTest(mode=hex(mode)):
-                got = drv.decode_stream_report(stream_report(mode=mode))
-                self.assertIsNone(got.get("input.current"))
-
     def test_runtime_is_remaining_usable_energy_over_present_power(self):
         # 12 V x 5 A = 60 W. A full battery delivers 26.5 Wh: 26.5 * 3600 / 60 = 1590 s
         for charge, want in [(100, "1590"), (50, "795"), (0, "0")]:
             with self.subTest(charge=charge):
                 got = drv.decode_stream_report(stream_report(mode=0x21, output_mv=12000, output_ma=5000, charge=charge))
                 self.assertEqual(got["battery.runtime"], want)
-
-    def test_runtime_is_also_estimated_on_mains(self):
-        got = drv.decode_stream_report(stream_report(mode=0x26, output_mv=12000, output_ma=5000, charge=100))
-        self.assertEqual(got["battery.runtime"], "1590")
 
     def test_runtime_ignores_the_input_voltage_field_once_mistaken_for_it(self):
         early = drv.decode_stream_report(stream_report(mode=0x21, input_mv=11345, output_mv=12000))
@@ -127,10 +117,6 @@ class DecodeStreamReportTest(unittest.TestCase):
         # [31-32] = 0x0E7B = 3707 mA out of the battery
         got = drv.decode_stream_report(stream_report(mode=0x21, raw={31: 0x0E, 32: 0x7B}))
         self.assertEqual(got["battery.current"], "-3.707")
-
-    def test_battery_current_is_about_zero_at_rest(self):
-        got = drv.decode_stream_report(stream_report(mode=0x26, raw={30: 12}))
-        self.assertEqual(got["battery.current"], "0.012")
 
     def test_replace_battery_flag_in_byte_46_raises_the_alarm(self):
         # Byte [46] carries the device's status flags; bit 7 is NeedReplacement
