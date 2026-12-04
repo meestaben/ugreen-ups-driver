@@ -441,7 +441,9 @@ udevadm control --reload-rules && udevadm trigger
 cp "\${INSTALL_PATH}/\${SERVICE_NAME}.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable "\$SERVICE_NAME"
-systemctl restart "\$SERVICE_NAME"
+# At boot the driver is usually running already, so only start it if it is not.
+# The installer passes "restart" so an upgrade picks up the new files.
+systemctl "\${1:-start}" "\$SERVICE_NAME"
 
 logger -t ugreen-ups "UGREEN UPS driver init complete"
 INIT_EOF
@@ -534,7 +536,7 @@ INIT_EOF
     # STEP 9: Run init script now to bring everything up
     #--------------------------------------------------------------------------
     info "Running init script to bring up UPS driver"
-    bash "$INSTALL_PATH/ugreen-ups-init.sh"
+    bash "$INSTALL_PATH/ugreen-ups-init.sh" restart
     midclt call service.start '"ups"' '{}' > /dev/null 2>&1 \
         && info "TrueNAS UPS service started" \
         || warn "Could not start UPS service — start manually in TrueNAS UI → Services"

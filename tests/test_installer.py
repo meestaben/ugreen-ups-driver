@@ -225,6 +225,21 @@ class StepOrderTest(unittest.TestCase):
         self.assertLess(write_config, start_driver)
         self.assertLess(start_driver, start_service)
 
+    def test_init_script_at_boot_does_not_restart_a_driver_that_is_already_running(self):
+        self.recorded_calls(
+            "install", 'NUT_DRIVER_LIST="$2/stock.list"; '
+                       'check_install_path() { mkdir -p "$INSTALL_PATH"; touch "$NUT_DRIVER_LIST"; }; '
+                       'generate_password() { echo test; }')
+        os.remove(self.calls)
+        # TrueNAS runs the init script at boot with no arguments
+        subprocess.run(["bash", os.path.join(self.install, "ugreen-ups-init.sh")],
+                       env={**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]},
+                       capture_output=True, text=True)
+        with open(self.calls) as f:
+            at_boot = f.read().splitlines()
+        self.assertIn("systemctl start ugreen-ups-driver", at_boot)
+        self.assertNotIn("systemctl restart ugreen-ups-driver", at_boot)
+
     def test_uninstall_stops_the_ups_service_before_resetting_its_settings(self):
         # Point the system paths it deletes at names that do not exist
         order = self.recorded_calls(
